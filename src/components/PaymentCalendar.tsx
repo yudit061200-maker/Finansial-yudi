@@ -1,13 +1,23 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { DebtRecord, Account, Transaction } from '../types/finance';
 import {
   formatRupiah,
   formatRupiahShort,
   formatDateIndo,
   formatDateFull,
+  getTodayDateString,
   calculateLateFeeAndOverdue,
   isDebtPaid,
 } from '../utils/formatters';
+import {
+  computeCalendarCashflow,
+  resolveInstallmentAnchorMonth,
+  makeClampedYMD,
+  normalizeDateYMD,
+  CalendarCashBasis,
+  getCalendarCashBasisPreference,
+  setCalendarCashBasisPreference,
+} from '../utils/calendarCashflow';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -83,11 +93,13 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
   onOpenAddDebt,
   onOpenAddTransaction,
 }) => {
-  const today = new Date();
+  const today = useMemo(() => new Date(), []);
+  const todayStr = useMemo(() => getTodayDateString(), []);
   const [currentYear, setCurrentYear] = useState<number>(today.getFullYear());
   const [currentMonth, setCurrentMonth] = useState<number>(today.getMonth()); // 0-indexed
-  const [selectedDateStr, setSelectedDateStr] = useState<string>(
-    today.toISOString().split('T')[0]
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
+  const [cashBasis, setCashBasis] = useState<CalendarCashBasis>(() =>
+    getCalendarCashBasisPreference()
   );
   const [filterType, setFilterType] = useState<CalendarFilterType>('all');
   const [statusFilter, setStatusFilter] = useState<CalendarStatusFilter>('all');
@@ -97,6 +109,22 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
   const [includeTransactions, setIncludeTransactions] = useState<boolean>(true);
   const [popupModalDate, setPopupModalDate] = useState<string | null>(null);
   const [popupTab, setPopupTab] = useState<'all' | 'transactions' | 'debts'>('all');
+
+  useEffect(() => {
+    const onBasisChanged = (e: Event) => {
+      const custom = e as CustomEvent<CalendarCashBasis>;
+      if (custom.detail === 'cashflow' || custom.detail === 'accounts') {
+        setCashBasis(custom.detail);
+      }
+    };
+    window.addEventListener('arthasmart-cash-basis-changed', onBasisChanged);
+    return () => window.removeEventListener('arthasmart-cash-basis-changed', onBasisChanged);
+  }, []);
+
+  const handleChangeBasis = (next: CalendarCashBasis) => {
+    setCashBasis(next);
+    setCalendarCashBasisPreference(next);
+  };
 
   // Long press timer ref for mobile & desktop touch/mouse hold
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -161,7 +189,7 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
     const now = new Date();
     setCurrentYear(now.getFullYear());
     setCurrentMonth(now.getMonth());
-    setSelectedDateStr(now.toISOString().split('T')[0]);
+    setSelectedDateStr(getTodayDateString());
   };
 
   // Helper function to format amount based on user preference
@@ -175,7 +203,7 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
   // Generate All Calendar Events for this month and visible grid
   const calendarEvents = useMemo(() => {
     const events: CalendarEventItem[] = [];
-    const nowStr = new Date().toISOString().split('T')[0];
+    const nowStr = todayStr;
     const targetMonthStr = (currentMonth + 1).toString().padStart(2, '0');
     const prefix = `${currentYear}-${targetMonthStr}`;
     const maxDaysInCurrentMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -336,44 +364,44 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
           });
         }
 
-        // 2b. Map schedule for each month of the tenor based on FIXED anchor date
-        const baseStartDateStr =
-          debt.startDate ||
-          (debt.createdAt ? debt.createdAt.split('T')[0] : null) ||
-          (debt.dueDate ? debt.dueDate.split('T')[0] : null);
-        let baseStartYear = currentYear;
-        let baseStartMonth = currentMonth;
+        // 2b. Map schedule for each month of the tenor using unified dueDate-anchored schedule
+        const { anchorYear, anchorMonth, dueDay: resolvedDueDay, tenor: resolvedTenor, paidMonths: resolvedPaidMonths } =
+          resolveInstallmentAnchorMonth(debt);
 
-        if (baseStartDateStr) {
-          const parsed = new Date(baseStartDateStr + 'T00:00:00');
-          if (!isNaN(parsed.getTime())) {
-            baseStartYear = parsed.getFullYear();
-            baseStartMonth = parsed.getMonth();
+        let remainingPool = Math.max(0, Number(debt.remainingAmount) || 0);
+
+        for (let m = 1; m <= resolvedTenor; m++) {
+          const totalM = anchorYear * 12 + anchorMonth + (m - 1);
+          const targetYear = Math.floor(totalM / 12);
+          const normalizedMonth = ((totalM % 12) + 12) % 12;
+          const scheduleDateStr = makeClampedYMD(targetYear, normalizedMonth, resolvedDueDay);
+          const yearMonthPrefix = scheduleDateStr.slice(0, 7);
+
+          const matchingPayment = debt.payments?.find(
+            (p) =>
+              p.monthNumber === m ||
+              (p.date && normalizeDateYMD(p.date).startsWith(yearMonthPrefix))
+          );
+
+          const isPaidMonth = m <= resolvedPaidMonths || Boolean(matchingPayment) || remainingPool <= 0;
+          const dueAmount = isPaidMonth ? monthlyNominal : Math.min(monthlyNominal, remainingPool);
+          if (!isPaidMonth) {
+            remainingPool = Math.max(0, remainingPool - dueAmount);
           }
-        }
-
-        for (let m = 1; m <= tenor; m++) {
-          const monthOffset = m - 1;
-          const targetM = baseStartMonth + monthOffset;
-          const targetYear = baseStartYear + Math.floor(targetM / 12);
-          const normalizedMonth = ((targetM % 12) + 12) % 12;
-          const maxDays = new Date(targetYear, normalizedMonth + 1, 0).getDate();
-          const validDay = Math.min(dueDay, maxDays);
-          const scheduleDateStr = `${targetYear}-${(normalizedMonth + 1).toString().padStart(2, '0')}-${validDay.toString().padStart(2, '0')}`;
 
           if (!visibleDates.has(scheduleDateStr) && !scheduleDateStr.startsWith(prefix)) {
             continue;
           }
 
           // If this month index was already paid
-          if (m <= paidMonths) {
-            if (!recordedPaymentDates.has(scheduleDateStr)) {
+          if (isPaidMonth) {
+            if (!recordedPaymentDates.has(scheduleDateStr) && !matchingPayment) {
               events.push({
                 id: `debt-inst-sched-paid-${debt.id}-m${m}`,
                 type: 'installment',
                 date: scheduleDateStr,
                 title,
-                subTitle: `${debt.providerName || debt.personName || 'Kredit'} • Lunas (Bln ${m}/${tenor})`,
+                subTitle: `${debt.providerName || debt.personName || 'Kredit'} • Lunas (Bln ${m}/${resolvedTenor})`,
                 amount: monthlyNominal,
                 paidAmount: debt.paidAmount,
                 status: 'paid',
@@ -385,7 +413,7 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
             }
           }
           // If this is the active due month (the next unpaid installment)
-          else if (m === paidMonths + 1) {
+          else if (m === resolvedPaidMonths + 1) {
             const isOverdue = scheduleDateStr < nowStr;
             const status: 'overdue' | 'upcoming' = isOverdue ? 'overdue' : 'upcoming';
 
@@ -394,8 +422,8 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
               type: 'installment',
               date: scheduleDateStr,
               title,
-              subTitle: `${debt.providerName || debt.personName || 'Kredit'} • Bln ${m}/${tenor}`,
-              amount: monthlyNominal,
+              subTitle: `${debt.providerName || debt.personName || 'Kredit'} • Bln ${m}/${resolvedTenor}`,
+              amount: dueAmount,
               paidAmount: debt.paidAmount,
               status,
               isToday: scheduleDateStr === nowStr,
@@ -410,19 +438,20 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
             });
           }
           // Future unpaid months
-          else {
+          else if (dueAmount > 0) {
+            const isOverdue = scheduleDateStr < nowStr;
             events.push({
               id: `debt-inst-future-${debt.id}-m${m}`,
               type: 'installment',
               date: scheduleDateStr,
               title,
-              subTitle: `${debt.providerName || debt.personName || 'Kredit'} • Bln ${m}/${tenor}`,
-              amount: monthlyNominal,
+              subTitle: `${debt.providerName || debt.personName || 'Kredit'} • Bln ${m}/${resolvedTenor}`,
+              amount: dueAmount,
               paidAmount: debt.paidAmount,
-              status: 'upcoming',
+              status: isOverdue ? 'overdue' : 'upcoming',
               isToday: scheduleDateStr === nowStr,
               debtRef: debt,
-              color: '#6366F1',
+              color: isOverdue ? '#EF4444' : '#6366F1',
               iconType: 'installment',
             });
           }
@@ -552,18 +581,31 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
     });
 
     return events;
-  }, [debts, transactions, accounts, currentYear, currentMonth, includeTransactions]);
+  }, [debts, transactions, accounts, currentYear, currentMonth, includeTransactions, todayStr]);
 
-  // Total current liquid balance across all accounts
-  const totalCurrentBalance = useMemo(() => {
-    return accounts.reduce((acc, a) => acc + (Number(a.balance) || 0), 0);
-  }, [accounts]);
+  // Unified calendar cashflow engine shared with Dashboard CashForecastCalendar (100% identical Sisa Kas)
+  const cashflowResult = useMemo(() => {
+    return computeCalendarCashflow({
+      accounts,
+      transactions,
+      debts,
+      year: currentYear,
+      month: currentMonth,
+      basis: cashBasis,
+      todayStr,
+      fixedSixWeeks: true,
+    });
+  }, [accounts, transactions, debts, currentYear, currentMonth, cashBasis, todayStr]);
 
-  // Projected Cash Balance for every date in calendar view based on real liquid accounts
+  // Current real cash balance matching active basis ('cashflow' = Sisa Kas Mutasi, 'accounts' = Saldo Akun)
+  const totalCurrentBalance = cashflowResult.currentCashBeforeTodayBills;
+
+  // Projected Cash Balance map for every date in calendar view derived directly from unified engine
   const projectedBalanceByDate = useMemo(() => {
     const map = new Map<
       string,
       {
+        openingBalance: number;
         projectedBalance: number;
         dailyIncome: number;
         dailyExpense: number;
@@ -574,191 +616,32 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
       }
     >();
 
-    const nowStr = new Date().toISOString().split('T')[0];
+    cashflowResult.daysList.forEach((day) => {
+      const dailyIncome = day.actualIncome + (day.isPast ? 0 : day.dueReceivablesAmount);
+      const dailyExpense = day.actualExpense + (day.isPast ? 0 : day.duePayablesAmount);
+      const unpaidCount =
+        day.duePayables.filter((d) => d.status === 'unpaid').length +
+        day.dueReceivables.filter((d) => d.status === 'unpaid').length;
+      const overdueCount =
+        day.duePayables.filter((d) => d.status === 'overdue').length +
+        day.dueReceivables.filter((d) => d.status === 'overdue').length;
+      const paidCount =
+        day.paidPayables.length + day.paidReceivables.length + day.actualTransactions.length;
 
-    // Collect all chronological dates in the month view & calendar grid
-    const allDatesSet = new Set<string>();
-    calendarEvents.forEach((e) => allDatesSet.add(e.date));
-
-    // Days in current viewed month
-    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-    for (let d = 1; d <= daysInMonth; d++) {
-      const mStr = (currentMonth + 1).toString().padStart(2, '0');
-      const dStr = d.toString().padStart(2, '0');
-      allDatesSet.add(`${currentYear}-${mStr}-${dStr}`);
-    }
-    // Also ensure today is in the set
-    allDatesSet.add(nowStr);
-
-    // Sort all dates chronologically
-    const sortedDates = Array.from(allDatesSet).sort();
-
-    // Categorize daily movements for each date
-    const dailyData: Record<
-      string,
-      {
-        executedIncome: number;
-        executedExpense: number;
-        pendingIncome: number;
-        pendingExpense: number;
-        unpaidCount: number;
-        paidCount: number;
-        overdueCount: number;
-      }
-    > = {};
-
-    sortedDates.forEach((dStr) => {
-      dailyData[dStr] = {
-        executedIncome: 0,
-        executedExpense: 0,
-        pendingIncome: 0,
-        pendingExpense: 0,
-        unpaidCount: 0,
-        paidCount: 0,
-        overdueCount: 0,
-      };
-    });
-
-    calendarEvents.forEach((ev) => {
-      if (!dailyData[ev.date]) {
-        dailyData[ev.date] = {
-          executedIncome: 0,
-          executedExpense: 0,
-          pendingIncome: 0,
-          pendingExpense: 0,
-          unpaidCount: 0,
-          paidCount: 0,
-          overdueCount: 0,
-        };
-      }
-
-      if (ev.status === 'paid') {
-        dailyData[ev.date].paidCount += 1;
-        if (ev.type === 'transaction' && ev.transactionRef) {
-          if (ev.transactionRef.type === 'income') {
-            dailyData[ev.date].executedIncome += ev.amount;
-          } else if (ev.transactionRef.type === 'expense') {
-            dailyData[ev.date].executedExpense += ev.amount;
-          }
-          // Note: transfer between accounts does not alter total liquid cash balance
-        } else if (ev.type === 'receivable') {
-          dailyData[ev.date].executedIncome += ev.amount;
-        } else {
-          // installment / payable paid
-          dailyData[ev.date].executedExpense += ev.amount;
-        }
-      } else if (ev.status === 'overdue') {
-        dailyData[ev.date].overdueCount += 1;
-        if (ev.type === 'receivable') {
-          dailyData[ev.date].pendingIncome += ev.amount;
-        } else {
-          dailyData[ev.date].pendingExpense += ev.amount + (ev.lateFeeAmount || 0);
-        }
-      } else if (ev.status === 'upcoming') {
-        dailyData[ev.date].unpaidCount += 1;
-        if (ev.type === 'receivable') {
-          dailyData[ev.date].pendingIncome += ev.amount;
-        } else {
-          dailyData[ev.date].pendingExpense += ev.amount;
-        }
-      }
-    });
-
-    // 1. Current real cash balance right now (as of today)
-    const currentCash = totalCurrentBalance;
-
-    // 2. Find today's index in sorted array
-    let todayIdx = sortedDates.indexOf(nowStr);
-    if (todayIdx === -1) {
-      todayIdx = sortedDates.findIndex((d) => d >= nowStr);
-      if (todayIdx === -1) todayIdx = sortedDates.length - 1;
-    }
-
-    // 3. Backward calculation for past dates (< today):
-    // For past dates, the cash balance at end of date D was:
-    // Balance(D) = currentCash - sum_{day t in (D..today]} (executedIncome(t) - executedExpense(t))
-    let pastCash = currentCash;
-    for (let i = todayIdx; i >= 0; i--) {
-      const dStr = sortedDates[i];
-      const d = dailyData[dStr];
-
-      if (dStr === nowStr) {
-        // Today
-        const dailyIncome = d.executedIncome + d.pendingIncome;
-        const dailyExpense = d.executedExpense + d.pendingExpense;
-        const netDaily = dailyIncome - dailyExpense;
-        const projectedEndToday = currentCash + d.pendingIncome - d.pendingExpense;
-
-        map.set(dStr, {
-          projectedBalance: projectedEndToday,
-          dailyIncome,
-          dailyExpense,
-          netDaily,
-          unpaidCount: d.unpaidCount,
-          paidCount: d.paidCount,
-          overdueCount: d.overdueCount,
-        });
-
-        // For past days, subtract today's executed net change
-        pastCash -= (d.executedIncome - d.executedExpense);
-      } else {
-        // Historical date before today
-        const dailyIncome = d.executedIncome;
-        const dailyExpense = d.executedExpense;
-        const netDaily = dailyIncome - dailyExpense;
-
-        map.set(dStr, {
-          projectedBalance: pastCash,
-          dailyIncome,
-          dailyExpense,
-          netDaily,
-          unpaidCount: d.unpaidCount,
-          paidCount: d.paidCount,
-          overdueCount: d.overdueCount,
-        });
-
-        // Step back one more day
-        pastCash -= (d.executedIncome - d.executedExpense);
-      }
-    }
-
-    // 4. Forward projection for future dates (> today):
-    // Starting from today's projected end-of-day balance
-    const todayData = dailyData[nowStr] || {
-      executedIncome: 0,
-      executedExpense: 0,
-      pendingIncome: 0,
-      pendingExpense: 0,
-      unpaidCount: 0,
-      paidCount: 0,
-      overdueCount: 0,
-    };
-
-    let futureRunning = currentCash + todayData.pendingIncome - todayData.pendingExpense;
-
-    for (let i = todayIdx + 1; i < sortedDates.length; i++) {
-      const dStr = sortedDates[i];
-      const d = dailyData[dStr];
-
-      const dailyIncome = d.pendingIncome + d.executedIncome;
-      const dailyExpense = d.pendingExpense + d.executedExpense;
-      const netDaily = dailyIncome - dailyExpense;
-
-      futureRunning += (d.pendingIncome - d.pendingExpense);
-
-      map.set(dStr, {
-        projectedBalance: futureRunning,
+      map.set(day.dateStr, {
+        openingBalance: day.openingBalance,
+        projectedBalance: day.endOfDayCashBalance,
         dailyIncome,
         dailyExpense,
-        netDaily,
-        unpaidCount: d.unpaidCount,
-        paidCount: d.paidCount,
-        overdueCount: d.overdueCount,
+        netDaily: day.effectiveBalanceDelta,
+        unpaidCount,
+        paidCount,
+        overdueCount,
       });
-    }
+    });
 
     return map;
-  }, [calendarEvents, totalCurrentBalance, currentYear, currentMonth]);
+  }, [cashflowResult]);
 
   // Filtered events based on user filter chip and search query
   const filteredEvents = useMemo(() => {
@@ -825,15 +708,18 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
 
   // Selected Date Cash Flow Projection
   const selectedDateProjection = useMemo(() => {
-    return projectedBalanceByDate.get(selectedDateStr) || {
-      projectedBalance: totalCurrentBalance,
-      dailyIncome: 0,
-      dailyExpense: 0,
-      netDaily: 0,
-      unpaidCount: 0,
-      paidCount: 0,
-      overdueCount: 0,
-    };
+    return (
+      projectedBalanceByDate.get(selectedDateStr) || {
+        openingBalance: totalCurrentBalance,
+        projectedBalance: totalCurrentBalance,
+        dailyIncome: 0,
+        dailyExpense: 0,
+        netDaily: 0,
+        unpaidCount: 0,
+        paidCount: 0,
+        overdueCount: 0,
+      }
+    );
   }, [projectedBalanceByDate, selectedDateStr, totalCurrentBalance]);
 
   // Popup Modal Events & Projection (for long-press / context view)
@@ -856,6 +742,7 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
   const popupProjection = useMemo(() => {
     if (!popupModalDate) {
       return {
+        openingBalance: totalCurrentBalance,
         projectedBalance: totalCurrentBalance,
         dailyIncome: 0,
         dailyExpense: 0,
@@ -867,6 +754,7 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
     }
     return (
       projectedBalanceByDate.get(popupModalDate) || {
+        openingBalance: totalCurrentBalance,
         projectedBalance: totalCurrentBalance,
         dailyIncome: 0,
         dailyExpense: 0,
@@ -908,10 +796,9 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
       .filter((e) => e.type === 'receivable' && e.status !== 'paid')
       .reduce((sum, e) => sum + e.amount, 0);
 
-    // End-of-Month Estimated Remaining Balance
-    const lastDayOfMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-    const endOfMonthDateStr = `${currentYear}-${targetMonthStr}-${lastDayOfMonth.toString().padStart(2, '0')}`;
-    const endOfMonthProjection = projectedBalanceByDate.get(endOfMonthDateStr)?.projectedBalance ?? totalCurrentBalance;
+    // End-of-Month Estimated Remaining Balance directly from unified cashflow engine
+    const endOfMonthProjection = cashflowResult.monthSummary.projectedEndBalance;
+    const openingMonthBalance = cashflowResult.monthSummary.openingBalance;
 
     return {
       totalObligations,
@@ -924,90 +811,30 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
       upcomingCount,
       totalReceivables,
       totalCurrentBalance,
+      openingMonthBalance,
       endOfMonthProjection,
     };
-  }, [calendarEvents, currentYear, currentMonth, projectedBalanceByDate, totalCurrentBalance]);
+  }, [calendarEvents, currentYear, currentMonth, cashflowResult, totalCurrentBalance]);
 
-  // Calendar Grid Calculation (42 Cells)
+  // Calendar Grid Calculation (42 Cells directly from unified cashflow engine)
   const calendarDays = useMemo(() => {
-    const days = [];
-    const firstDayIndex = new Date(currentYear, currentMonth, 1).getDay(); // 0 = Sunday
-    // Adjust so Monday is 0
-    const adjustedFirstDay = (firstDayIndex + 6) % 7;
-
-    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-    const daysInPrevMonth = new Date(currentYear, currentMonth, 0).getDate();
-
-    // 1. Previous month trailing days
-    for (let i = adjustedFirstDay - 1; i >= 0; i--) {
-      const dayNum = daysInPrevMonth - i;
-      const prevMonth = currentMonth === 0 ? 12 : currentMonth;
-      const prevYear = currentMonth === 0 ? currentYear - 1 : currentYear;
-      const dateStr = `${prevYear}-${prevMonth.toString().padStart(2, '0')}-${dayNum.toString().padStart(2, '0')}`;
-      days.push({
-        dayNumber: dayNum,
-        dateStr,
-        isCurrentMonth: false,
-        events: eventsByDate.get(dateStr) || [],
-        projection: projectedBalanceByDate.get(dateStr) || {
-          projectedBalance: totalCurrentBalance,
-          dailyIncome: 0,
-          dailyExpense: 0,
-          netDaily: 0,
-          unpaidCount: 0,
-          paidCount: 0,
-          overdueCount: 0,
-        },
-      });
-    }
-
-    // 2. Current month days
-    for (let i = 1; i <= daysInMonth; i++) {
-      const monthStr = (currentMonth + 1).toString().padStart(2, '0');
-      const dayStr = i.toString().padStart(2, '0');
-      const dateStr = `${currentYear}-${monthStr}-${dayStr}`;
-      days.push({
-        dayNumber: i,
-        dateStr,
-        isCurrentMonth: true,
-        events: eventsByDate.get(dateStr) || [],
-        projection: projectedBalanceByDate.get(dateStr) || {
-          projectedBalance: totalCurrentBalance,
-          dailyIncome: 0,
-          dailyExpense: 0,
-          netDaily: 0,
-          unpaidCount: 0,
-          paidCount: 0,
-          overdueCount: 0,
-        },
-      });
-    }
-
-    // 3. Next month trailing days to complete grid (42 days total)
-    const remainingDays = 42 - days.length;
-    for (let i = 1; i <= remainingDays; i++) {
-      const nextMonth = currentMonth === 11 ? 1 : currentMonth + 2;
-      const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
-      const dateStr = `${nextYear}-${nextMonth.toString().padStart(2, '0')}-${i.toString().padStart(2, '0')}`;
-      days.push({
-        dayNumber: i,
-        dateStr,
-        isCurrentMonth: false,
-        events: eventsByDate.get(dateStr) || [],
-        projection: projectedBalanceByDate.get(dateStr) || {
-          projectedBalance: totalCurrentBalance,
-          dailyIncome: 0,
-          dailyExpense: 0,
-          netDaily: 0,
-          unpaidCount: 0,
-          paidCount: 0,
-          overdueCount: 0,
-        },
-      });
-    }
-
-    return days;
-  }, [currentYear, currentMonth, eventsByDate, projectedBalanceByDate, totalCurrentBalance]);
+    return cashflowResult.daysList.map((day) => ({
+      dayNumber: day.dayNumber,
+      dateStr: day.dateStr,
+      isCurrentMonth: day.isCurrentMonth,
+      events: eventsByDate.get(day.dateStr) || [],
+      projection: projectedBalanceByDate.get(day.dateStr) || {
+        openingBalance: day.openingBalance,
+        projectedBalance: day.endOfDayCashBalance,
+        dailyIncome: day.actualIncome + (day.isPast ? 0 : day.dueReceivablesAmount),
+        dailyExpense: day.actualExpense + (day.isPast ? 0 : day.duePayablesAmount),
+        netDaily: day.effectiveBalanceDelta,
+        unpaidCount: 0,
+        paidCount: 0,
+        overdueCount: 0,
+      },
+    }));
+  }, [cashflowResult.daysList, eventsByDate, projectedBalanceByDate]);
 
   const monthNames = [
     'Januari',
@@ -1025,7 +852,6 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
   ];
 
   const daysOfWeek = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-  const todayStr = new Date().toISOString().split('T')[0];
 
   return (
     <div className="space-y-6 animate-in fade-in select-none">
@@ -1048,6 +874,35 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start md:self-auto">
+          {/* Basis Saldo Toggle (Synced with Dashboard Calendar) */}
+          <div
+            className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700"
+            title="Pilih acuan perhitungan sisa kas di kalender"
+          >
+            <button
+              type="button"
+              onClick={() => handleChangeBasis('cashflow')}
+              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                cashBasis === 'cashflow'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Sisa Kas
+            </button>
+            <button
+              type="button"
+              onClick={() => handleChangeBasis('accounts')}
+              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                cashBasis === 'accounts'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Saldo Akun
+            </button>
+          </div>
+
           {/* Format Nominal Toggle */}
           <button
             onClick={() => setAmountDisplayMode((prev) => (prev === 'full' ? 'short' : 'full'))}
@@ -1137,7 +992,7 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
               <Coins className="w-3.5 h-3.5" />
-              Perkiraan Sisa Uang
+              Sisa Kas Akhir Bulan
             </span>
             <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center text-emerald-300">
               <Wallet className="w-4 h-4" />
@@ -1148,15 +1003,13 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
               {formatRupiah(monthStats.endOfMonthProjection)}
             </div>
             <div className="text-[11px] text-slate-300 mt-1 flex items-center justify-between">
-              <span>Kas Riil Saat Ini:</span>
+              <span>{cashBasis === 'cashflow' ? 'Sisa Kas Saat Ini:' : 'Saldo Akun Saat Ini:'}</span>
               <span className="font-bold text-white">{formatRupiahShort(monthStats.totalCurrentBalance)}</span>
             </div>
           </div>
           <div className="text-[10px] text-slate-400 pt-1 border-t border-white/10 flex items-center justify-between">
             <span className="truncate">
-              {monthStats.totalUpcomingAmount > 0 || monthStats.totalOverdueAmount > 0
-                ? `Kewajiban: -${formatRupiahShort(monthStats.totalUpcomingAmount + monthStats.totalOverdueAmount)}`
-                : 'Semua tagihan lunas'}
+              Awal Bln: {formatRupiahShort(monthStats.openingMonthBalance)}
             </span>
             <button
               onClick={handleJumpToToday}
@@ -1828,6 +1681,9 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
             }`}>
               {formatRupiah(selectedDateProjection.projectedBalance)}
             </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+              Saldo Awal Hari: {formatRupiah(selectedDateProjection.openingBalance)}
+            </div>
           </div>
         </div>
 
@@ -2147,27 +2003,37 @@ export const PaymentCalendar: React.FC<PaymentCalendarProps> = ({
                   </p>
                 </div>
 
-                <div className="flex sm:flex-col items-center sm:items-end justify-between border-t sm:border-t-0 sm:border-l border-slate-200/80 dark:border-slate-700/80 pt-2 sm:pt-0 sm:pl-4 shrink-0">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">
-                    Perubahan Kas Harian:
-                  </span>
-                  <span
-                    className={`text-sm font-black flex items-center gap-1 mt-0.5 ${
-                      popupProjection.netDaily > 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : popupProjection.netDaily < 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {popupProjection.netDaily > 0 ? (
-                      <ArrowDownLeft className="w-3.5 h-3.5" />
-                    ) : popupProjection.netDaily < 0 ? (
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    ) : null}
-                    {popupProjection.netDaily > 0 ? '+' : ''}
-                    {formatRupiah(popupProjection.netDaily)}
-                  </span>
+                <div className="flex sm:flex-col items-center sm:items-end justify-between border-t sm:border-t-0 sm:border-l border-slate-200/80 dark:border-slate-700/80 pt-2 sm:pt-0 sm:pl-4 shrink-0 gap-1">
+                  <div className="text-left sm:text-right">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      Saldo Awal Hari:
+                    </span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200 font-mono">
+                      {formatRupiah(popupProjection.openingBalance)}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      Perubahan Kas Harian:
+                    </span>
+                    <span
+                      className={`text-sm font-black inline-flex items-center gap-1 mt-0.5 ${
+                        popupProjection.netDaily > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : popupProjection.netDaily < 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {popupProjection.netDaily > 0 ? (
+                        <ArrowDownLeft className="w-3.5 h-3.5" />
+                      ) : popupProjection.netDaily < 0 ? (
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      ) : null}
+                      {popupProjection.netDaily > 0 ? '+' : ''}
+                      {formatRupiah(popupProjection.netDaily)}
+                    </span>
+                  </div>
                 </div>
               </div>
 

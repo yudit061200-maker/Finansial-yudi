@@ -49,8 +49,13 @@ import { AndroidInstallModal } from './components/AndroidInstallModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { useTheme } from './context/ThemeContext';
-import { getCashSummary } from './utils/cashflow';
-import { isDebtPaid, formatRupiah } from './utils/formatters';
+import {
+  getCashSummary,
+  getEffectiveAccounts,
+  getFutureAccountDeltas,
+  filterEffectiveTransactions,
+} from './utils/cashflow';
+import { isDebtPaid, formatRupiah, getTodayDateString } from './utils/formatters';
 import { RotateCcw, Check, CloudCheck, Loader2, Smartphone } from 'lucide-react';
 
 export default function App() {
@@ -101,14 +106,24 @@ export default function App() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Computed overview figures for sidebar
+  // Effective accounts & overview figures as of today (excludes future-dated transactions)
+  const todayStr = getTodayDateString();
+
+  const futureAccountDeltas = useMemo(() => {
+    return getFutureAccountDeltas(transactions, todayStr);
+  }, [transactions, todayStr]);
+
+  const effectiveAccounts = useMemo(() => {
+    return getEffectiveAccounts(accounts, transactions, todayStr);
+  }, [accounts, transactions, todayStr]);
+
   const totalNetWorth = useMemo(() => {
-    return accounts.reduce((sum, acc) => sum + acc.balance, 0);
-  }, [accounts]);
+    return effectiveAccounts.reduce((sum, acc) => sum + acc.balance, 0);
+  }, [effectiveAccounts]);
 
   const cashSummary = useMemo(() => {
-    return getCashSummary(transactions, 0);
-  }, [transactions]);
+    return getCashSummary(transactions, 0, todayStr);
+  }, [transactions, todayStr]);
 
   const activeDebtsCount = useMemo(() => {
     return debts.filter((d) => !isDebtPaid(d)).length;
@@ -203,19 +218,21 @@ export default function App() {
     };
   }, []);
 
-  // Dynamically calculate financial health score based on active data
+  // Dynamically calculate financial health score based on effective data through today
   const healthScore: FinancialHealthScore = useMemo(() => {
-    const totalIncome = transactions
+    const effectiveTxs = filterEffectiveTransactions(transactions, todayStr);
+
+    const totalIncome = effectiveTxs
       .filter((t) => t.type === 'income')
       .reduce((sum, t) => sum + t.amount, 0);
 
-    const totalExpense = transactions
+    const totalExpense = effectiveTxs
       .filter((t) => t.type === 'expense')
       .reduce((sum, t) => sum + t.amount, 0);
 
-    const totalNetWorth = accounts.reduce((sum, a) => sum + a.balance, 0);
+    const currentNetWorth = effectiveAccounts.reduce((sum, a) => sum + a.balance, 0);
     const monthlyExpense = totalExpense > 0 ? totalExpense : 1;
-    const emergencyMonths = Number((totalNetWorth / monthlyExpense).toFixed(1));
+    const emergencyMonths = Number((currentNetWorth / monthlyExpense).toFixed(1));
 
     const netSavings = totalIncome - totalExpense;
     const savingsRate = totalIncome > 0 ? Math.max(0, Math.round((netSavings / totalIncome) * 100)) : 0;
@@ -237,14 +254,14 @@ export default function App() {
         : 'Perlu Perhatian & Penghematan';
 
     const insights: string[] = [];
-    if (accounts.length === 0) {
+    if (effectiveAccounts.length === 0) {
       insights.push('Belum ada akun rekening atau dompet digital yang terdaftar.');
     } else {
-      insights.push(`Tersedia ${accounts.length} akun aktif dengan total saldo terdata.`);
+      insights.push(`Tersedia ${effectiveAccounts.length} akun aktif dengan total saldo terdata.`);
     }
 
-    if (transactions.length > 0) {
-      insights.push(`Total ${transactions.length} transaksi tercatat dan tersinkronisasi di Firebase Firestore.`);
+    if (effectiveTxs.length > 0) {
+      insights.push(`Total ${effectiveTxs.length} transaksi efektif tercatat hingga hari ini.`);
     } else {
       insights.push('Mulai catat transaksi pengeluaran pertama Anda via AI Chat atau Scan Struk.');
     }
@@ -261,7 +278,7 @@ export default function App() {
       budgetAdherence: 92,
       insights,
     };
-  }, [accounts, transactions]);
+  }, [effectiveAccounts, transactions, todayStr]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -347,32 +364,35 @@ export default function App() {
     try {
       await saveTransactionToFirestore(updatedTx as Transaction);
 
-      // Revert old transaction effect and apply new transaction effect to account balances
+      // Revert old transaction effect and apply new transaction effect across all affected accounts
       if (oldTx) {
-        const oldAcc = accounts.find((a) => a.id === oldTx.accountId);
-        if (oldAcc) {
-          let rolledBackBalance = oldAcc.balance;
-          if (oldTx.type === 'expense') rolledBackBalance += oldTx.amount;
-          if (oldTx.type === 'income') rolledBackBalance -= oldTx.amount;
-          if (oldTx.type === 'transfer') rolledBackBalance += oldTx.amount;
+        const balanceDeltas = new Map<string, number>();
+        const addDelta = (accountId: string | undefined, delta: number) => {
+          if (!accountId || delta === 0) return;
+          balanceDeltas.set(accountId, (balanceDeltas.get(accountId) || 0) + delta);
+        };
 
-          if (oldTx.accountId === updatedTx.accountId) {
-            if (updatedTx.type === 'expense') rolledBackBalance -= updatedTx.amount;
-            if (updatedTx.type === 'income') rolledBackBalance += updatedTx.amount;
-            if (updatedTx.type === 'transfer') rolledBackBalance -= updatedTx.amount;
-          }
-
-          await saveAccountToFirestore({ ...oldAcc, balance: rolledBackBalance });
+        // 1. Rollback old transaction
+        if (oldTx.type === 'expense') addDelta(oldTx.accountId, oldTx.amount);
+        else if (oldTx.type === 'income') addDelta(oldTx.accountId, -oldTx.amount);
+        else if (oldTx.type === 'transfer') {
+          addDelta(oldTx.accountId, oldTx.amount);
+          addDelta(oldTx.destinationAccountId, -oldTx.amount);
         }
 
-        if (oldTx.accountId !== updatedTx.accountId) {
-          const newAcc = accounts.find((a) => a.id === updatedTx.accountId);
-          if (newAcc) {
-            let newBalance = newAcc.balance;
-            if (updatedTx.type === 'expense') newBalance -= updatedTx.amount;
-            if (updatedTx.type === 'income') newBalance += updatedTx.amount;
-            if (updatedTx.type === 'transfer') newBalance -= updatedTx.amount;
-            await saveAccountToFirestore({ ...newAcc, balance: newBalance });
+        // 2. Apply updated transaction
+        if (updatedTx.type === 'expense') addDelta(updatedTx.accountId, -updatedTx.amount);
+        else if (updatedTx.type === 'income') addDelta(updatedTx.accountId, updatedTx.amount);
+        else if (updatedTx.type === 'transfer') {
+          addDelta(updatedTx.accountId, -updatedTx.amount);
+          addDelta(updatedTx.destinationAccountId, updatedTx.amount);
+        }
+
+        for (const [accId, delta] of balanceDeltas.entries()) {
+          if (delta === 0) continue;
+          const acc = accounts.find((a) => a.id === accId);
+          if (acc) {
+            await saveAccountToFirestore({ ...acc, balance: acc.balance + delta });
           }
         }
       }
@@ -456,9 +476,15 @@ export default function App() {
   };
 
   // Account Management Handlers (Firestore)
+  // Note: AccountModal displays today's effective balance, so add back any future-dated delta when saving to Firestore
   const handleSaveAccount = async (account: Account) => {
     try {
-      await saveAccountToFirestore(account);
+      const futureDelta = futureAccountDeltas.get(account.id) || 0;
+      const accountToStore: Account =
+        futureDelta !== 0
+          ? { ...account, balance: account.balance + futureDelta }
+          : account;
+      await saveAccountToFirestore(accountToStore);
       showToast(
         editingAccount
           ? `Akun "${account.name}" diperbarui di Firebase!`
@@ -473,8 +499,9 @@ export default function App() {
   const handleResetAccountBalance = async (accountId: string) => {
     const acc = accounts.find((a) => a.id === accountId);
     try {
-      await updateAccountBalanceInFirestore(accountId, 0);
-      showToast(`Saldo akun "${acc?.name || ''}" telah di-reset menjadi Rp 0.`);
+      const futureDelta = futureAccountDeltas.get(accountId) || 0;
+      await updateAccountBalanceInFirestore(accountId, futureDelta);
+      showToast(`Saldo akun "${acc?.name || ''}" saat ini telah di-reset menjadi Rp 0.`);
     } catch (err) {
       console.error('Error resetting account balance in Firestore:', err);
       showToast('Gagal me-reset saldo akun.');
@@ -601,10 +628,10 @@ export default function App() {
         />
 
         {/* Dynamic Main Content Workspace */}
-        <main className="w-full px-3 sm:px-6 lg:px-8 py-4 sm:py-6 flex-1 max-w-[1600px] mx-auto">
+        <main className="w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex-1 max-w-7xl mx-auto">
           {activeTab === 'dashboard' && (
             <Dashboard
-              accounts={accounts}
+              accounts={effectiveAccounts}
               transactions={transactions}
               budgets={budgets}
               goals={goals}
@@ -635,7 +662,7 @@ export default function App() {
           {activeTab === 'transactions' && (
             <TransactionList
               transactions={transactions}
-              accounts={accounts}
+              accounts={effectiveAccounts}
               debts={debts}
               isPrivacyMode={isPrivacyMode}
               onOpenNewTransaction={(type) => {
@@ -656,7 +683,7 @@ export default function App() {
           {activeTab === 'debts' && (
             <DebtReceivable
               debts={debts}
-              accounts={accounts}
+              accounts={effectiveAccounts}
               transactions={transactions}
               onSaveDebt={handleSaveDebt}
               onDeleteDebt={handleDeleteDebt}
@@ -666,7 +693,7 @@ export default function App() {
 
           {activeTab === 'aichat' && (
             <AiChatInput
-              accounts={accounts}
+              accounts={effectiveAccounts}
               chatHistory={chatHistory}
               onSaveChatMessage={async (msg) => {
                 try {
@@ -677,10 +704,10 @@ export default function App() {
               }}
               onAddTransaction={handleAddTransaction}
               financialContextSummary={{
-                totalBalance: accounts.reduce((sum, a) => sum + a.balance, 0),
-                accountsCount: accounts.length,
+                totalBalance: totalNetWorth,
+                accountsCount: effectiveAccounts.length,
                 debtsCount: debts.length,
-                availableAccounts: accounts.map((a) => ({
+                availableAccounts: effectiveAccounts.map((a) => ({
                   id: a.id,
                   name: a.name,
                   type: a.type,
@@ -693,7 +720,7 @@ export default function App() {
 
           {activeTab === 'receipt' && (
             <ReceiptScanner
-              accounts={accounts}
+              accounts={effectiveAccounts}
               onAddTransaction={handleAddTransaction}
             />
           )}
@@ -703,7 +730,7 @@ export default function App() {
               budgets={budgets}
               goals={goals}
               transactions={transactions}
-              accounts={accounts}
+              accounts={effectiveAccounts}
               onUpdateBudgets={handleUpdateBudgets}
               onUpdateGoals={handleUpdateGoals}
               onDeleteBudget={handleDeleteBudget}
@@ -714,7 +741,7 @@ export default function App() {
 
           {activeTab === 'salary' && (
             <SalaryCalculator
-              accounts={accounts}
+              accounts={effectiveAccounts}
               isPrivacyMode={isPrivacyMode}
               onSaveSalaryToIncome={(salaryRes, targetAccId) => {
                 const monthNames = [
@@ -742,18 +769,11 @@ export default function App() {
           )}
         </main>
 
-        {/* Executive Footbar */}
-        <footer className="hidden lg:block border-t border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#0B0F19]/80 backdrop-blur-md py-3 text-xs text-slate-500 dark:text-slate-400 mt-auto transition-colors">
-          <div className="w-full px-4 sm:px-6 lg:px-8 max-w-[1600px] mx-auto flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span className="font-bold text-slate-800 dark:text-slate-200">ArthaSmart AI</span>
-              <span className="text-slate-300 dark:text-slate-700">•</span>
-              <span className="text-slate-500 dark:text-slate-400">Sistem Manajemen Finansial Real-time Firestore</span>
-            </div>
-            <div className="flex items-center gap-3 text-[11px]">
-              <span className="text-slate-400">Tekan <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-mono">Ctrl+K</kbd> untuk pencarian cepat</span>
-            </div>
+        {/* Quiet Minimal Footer */}
+        <footer className="hidden lg:block border-t border-slate-200/70 dark:border-slate-800/70 py-3 text-xs text-slate-400 dark:text-slate-500 mt-auto">
+          <div className="w-full px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto flex items-center justify-between">
+            <span>ArthaSmart</span>
+            <span>Tekan Ctrl+K untuk pencarian cepat</span>
           </div>
         </footer>
       </div>
@@ -766,7 +786,7 @@ export default function App() {
         onOpenNewTransaction={() => setIsNewTxModalOpen(true)}
         onOpenQuickScan={() => setActiveTab('receipt')}
         onSelectTransaction={(tx) => setSelectedTransactionDetail(tx)}
-        accounts={accounts}
+        accounts={effectiveAccounts}
         transactions={transactions}
         debts={debts}
         goals={goals}
@@ -805,7 +825,7 @@ export default function App() {
           }
         }}
         editTransaction={editingTransaction}
-        accounts={accounts}
+        accounts={effectiveAccounts}
         defaultType={newTxDefaultType}
         defaultDate={newTxDefaultDate}
       />
@@ -813,7 +833,7 @@ export default function App() {
       {/* Transaction Details Modal */}
       <TransactionDetailModal
         transaction={selectedTransactionDetail}
-        accounts={accounts}
+        accounts={effectiveAccounts}
         onClose={() => setSelectedTransactionDetail(null)}
         onEdit={(tx) => {
           setSelectedTransactionDetail(null);
@@ -835,7 +855,7 @@ export default function App() {
         onResetBalance={handleResetAccountBalance}
         onClearTransactions={handleClearAccountTransactions}
         editAccount={editingAccount}
-        accountsCount={accounts.length}
+        accountsCount={effectiveAccounts.length}
       />
 
       {/* Global Reset Data Confirmation Modal */}

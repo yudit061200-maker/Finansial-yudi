@@ -3,11 +3,16 @@ import { Transaction, Account, DebtRecord, DebtType } from '../types/finance';
 import {
   formatRupiah,
   formatDateIndo,
+  getTodayDateString,
   getNearestDueInfo,
   calculateLateFeeAndOverdue,
   isDebtPaid,
 } from '../utils/formatters';
-import { computeRunningBalances, getCashSummary } from '../utils/cashflow';
+import {
+  computeRunningBalances,
+  getCashSummary,
+  isTransactionEffectiveOnOrBefore,
+} from '../utils/cashflow';
 import { ConfirmModal } from './ConfirmModal';
 import {
   Search,
@@ -21,8 +26,6 @@ import {
   FileText,
   Camera,
   Eye,
-  Wallet,
-  Clock,
   CheckSquare,
   Square,
   HandCoins,
@@ -90,15 +93,17 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     return formatRupiah(amount);
   };
 
+  const todayStr = getTodayDateString();
+
   // Perhitungan Sisa Kas & Running Balance kronologis
   const { balanceMap } = useMemo(() => {
     return computeRunningBalances(transactions, 0);
   }, [transactions]);
 
-  // Ringkasan Keseluruhan Kas
+  // Ringkasan Keseluruhan Kas (efektif hingga hari ini)
   const cashSummary = useMemo(() => {
-    return getCashSummary(transactions, 0);
-  }, [transactions]);
+    return getCashSummary(transactions, 0, todayStr);
+  }, [transactions, todayStr]);
 
   // Klasifikasi data Hutang, Piutang, dan Kredit Barang
   const hutangList = useMemo(() => {
@@ -340,32 +345,27 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     activeCategoryTab === 'installment';
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm transition-colors">
+    <div className="space-y-5 pb-12">
+      {/* Clean Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Pusat Data & Rekap Transaksi
-            </h1>
-            <span className="text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-2.5 py-0.5 rounded-full">
-              Tabel Terpisah & Rapi
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-            Pencarian cepat terpisah per kategori: Transaksi Masuk, Keluar, Transfer, Hutang, Piutang, dan Cicilan Kredit.
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Buku Transaksi
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Riwayat kas masuk, keluar, transfer, serta rekap hutang dan cicilan.
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             onClick={handleExportCSV}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <Download className="w-3.5 h-3.5 text-slate-500" />
             <span>Ekspor CSV</span>
           </button>
-          
+
           {activeCategoryTab === 'payable' || activeCategoryTab === 'receivable' || activeCategoryTab === 'installment' ? (
             <button
               onClick={() => {
@@ -381,11 +381,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   onNavigateToDebts();
                 }
               }}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-100 dark:shadow-none transition-all flex items-center gap-1.5 whitespace-nowrap active:scale-95 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               <span>
-                + Tambah {activeCategoryTab === 'installment' ? 'Kredit' : activeCategoryTab === 'receivable' ? 'Piutang' : 'Hutang'}
+                Tambah {activeCategoryTab === 'installment' ? 'Kredit' : activeCategoryTab === 'receivable' ? 'Piutang' : 'Hutang'}
               </span>
             </button>
           ) : (
@@ -401,112 +401,90 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                     : undefined
                 );
               }}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-100 dark:shadow-none transition-all flex items-center gap-1.5 whitespace-nowrap active:scale-95 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               <span>
                 {activeCategoryTab === 'expense'
-                  ? '+ Catat Pengeluaran'
+                  ? 'Catat Pengeluaran'
                   : activeCategoryTab === 'income'
-                  ? '+ Catat Pemasukan'
+                  ? 'Catat Pemasukan'
                   : activeCategoryTab === 'transfer'
-                  ? '+ Transfer Saldo'
-                  : '+ Catat Transaksi'}
+                  ? 'Transfer Saldo'
+                  : 'Catat Transaksi'}
               </span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Sisa Kas & Cashflow Summary Bento Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* Card 1: Saldo Kas Awal */}
-        <div className="fintech-card rounded-2xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
-              Saldo Awal Kas
-            </span>
-            <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 flex items-center justify-center text-xs font-black">
-              0
-            </div>
+      {/* Unified 4-Column Cash Summary Strip */}
+      <div className="fintech-card rounded-2xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+        <div className="p-4 sm:p-5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Saldo Awal Kas
+          </span>
+          <div className="text-xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5">
+            {formatMoney(0)}
           </div>
-          <div className="mt-2.5">
-            <div className="text-xl font-black text-slate-900 dark:text-white font-mono">
-              {formatMoney(0)}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Titik awal perhitungan kas
-            </div>
+          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
+            Titik awal perhitungan
           </div>
         </div>
 
-        {/* Card 2: Total Kas Masuk */}
-        <div className="fintech-card rounded-2xl p-4 flex flex-col justify-between border-emerald-100/90 dark:border-emerald-950/60">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold text-emerald-800 dark:text-emerald-300 uppercase tracking-widest">
-              Total Kas Masuk (+)
-            </span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-              <ArrowDownRight className="w-4 h-4" />
-            </div>
+        <div className="p-4 sm:p-5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Total Kas Masuk
+          </span>
+          <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums mt-1.5">
+            +{formatMoney(cashSummary.totalIncome)}
           </div>
-          <div className="mt-2.5">
-            <div className="text-xl font-black text-emerald-950 dark:text-emerald-200 font-mono">
-              +{formatMoney(cashSummary.totalIncome)}
-            </div>
-            <div className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 mt-0.5">
-              {counts.income} pemasukan & piutang
-            </div>
+          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
+            {counts.income} pemasukan
           </div>
         </div>
 
-        {/* Card 3: Total Kas Keluar */}
-        <div className="fintech-card rounded-2xl p-4 flex flex-col justify-between border-rose-100/90 dark:border-rose-950/60">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold text-rose-800 dark:text-rose-300 uppercase tracking-widest">
-              Total Kas Keluar (-)
-            </span>
-            <div className="w-7 h-7 rounded-lg bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center justify-center">
-              <ArrowUpRight className="w-4 h-4" />
-            </div>
+        <div className="p-4 sm:p-5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Total Kas Keluar
+          </span>
+          <div className="text-xl font-bold text-rose-600 dark:text-rose-400 font-mono tabular-nums mt-1.5">
+            -{formatMoney(cashSummary.totalExpense)}
           </div>
-          <div className="mt-2.5">
-            <div className="text-xl font-black text-rose-950 dark:text-rose-200 font-mono">
-              -{formatMoney(cashSummary.totalExpense)}
-            </div>
-            <div className="text-[11px] text-rose-800/80 dark:text-rose-300/80 mt-0.5">
-              {counts.expense} pengeluaran & cicilan
-            </div>
+          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
+            {counts.expense} pengeluaran
           </div>
         </div>
 
-        {/* Card 4: Sisa Kas Terkini */}
-        <div className="rounded-2xl p-4 text-white shadow-md flex flex-col justify-between relative overflow-hidden bg-gradient-to-br from-slate-900 via-[#0B0F19] to-indigo-950 border border-slate-800">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-extrabold text-indigo-300 uppercase tracking-widest">
-              Sisa Kas Terkini
-            </span>
-            <div className="w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
-            </div>
+        <div className="p-4 sm:p-5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Sisa Kas Terkini
+          </span>
+          <div
+            className={`text-xl font-bold font-mono tabular-nums mt-1.5 ${
+              cashSummary.currentSisaKas >= 0
+                ? 'text-slate-900 dark:text-white'
+                : 'text-rose-600 dark:text-rose-400'
+            }`}
+          >
+            {formatMoney(cashSummary.currentSisaKas)}
           </div>
-          <div className="mt-2.5">
-            <div className="text-xl font-black text-white font-mono">
-              {formatMoney(cashSummary.currentSisaKas)}
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-slate-300 mt-0.5 truncate">
-              <Clock className="w-3 h-3 text-indigo-400 shrink-0" />
-              <span className="truncate">
-                {cashSummary.isEmpty ? 'Kas awal Rp 0' : `Saldo transaksi terakhir`}
-              </span>
-            </div>
+          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1 truncate">
+            {cashSummary.isEmpty
+              ? cashSummary.futureTransactionsCount > 0
+                ? `Per hari ini · ${cashSummary.futureTransactionsCount} terjadwal`
+                : 'Kas awal Rp 0'
+              : cashSummary.futureTransactionsCount > 0
+              ? `Per hari ini · ${cashSummary.futureTransactionsCount} terjadwal`
+              : 'Saldo efektif hingga hari ini'}
           </div>
         </div>
       </div>
 
-      {/* Primary Category Selector Bar (Tabel Terpisah) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shadow-sm">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+      {/* Unified Category Tabs + Filter + Table Card */}
+      <div className="fintech-card rounded-2xl overflow-hidden">
+        {/* Category Tab Bar */}
+        <div className="px-4 pt-3 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1 overflow-x-auto scrollbar-none">
           {categoryTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeCategoryTab === tab.id;
@@ -517,19 +495,17 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   setActiveCategoryTab(tab.id);
                   setSelectedTxIds([]);
                 }}
-                className={`px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   isActive
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
                 <span
-                  className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                  className={`text-[11px] font-mono tabular-nums ${
+                    isActive ? 'text-indigo-200' : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
                   {tab.count}
@@ -538,127 +514,118 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             );
           })}
         </div>
-      </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4 transition-colors">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Search Box */}
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={
-                isDebtView
-                  ? 'Cari nama kontak, barang, cicilan...'
-                  : 'Cari transaksi, merchant, tag...'
-              }
-              className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-white font-medium placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-colors"
-            />
-          </div>
+        {/* Filter and Search Bar */}
+        <div className="p-4 sm:px-5 border-b border-slate-100 dark:border-slate-800 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {/* Search Box */}
+            <div className="relative">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder={
+                  isDebtView
+                    ? 'Cari kontak, barang, cicilan...'
+                    : 'Cari transaksi, kategori, catatan...'
+                }
+                className="w-full bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-colors"
+              />
+            </div>
 
-          {/* Conditional Filters depending on view */}
-          {isDebtView ? (
+            {isDebtView ? (
+              <div>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as any)}
+                  className="w-full bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition-colors"
+                >
+                  <option value="all">Semua Status</option>
+                  <option value="unpaid">Belum Lunas</option>
+                  <option value="paid">Sudah Lunas</option>
+                  <option value="overdue">Terlambat / Jatuh Tempo</option>
+                </select>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="w-full bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition-colors"
+                  >
+                    <option value="all">Semua Kategori</option>
+                    {availableCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <select
+                    value={accountFilter}
+                    onChange={(e) => setAccountFilter(e.target.value)}
+                    className="w-full bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition-colors"
+                  >
+                    <option value="all">Semua Akun</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+
             <div>
               <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-colors"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="w-full bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition-colors"
               >
-                <option value="all">Semua Status</option>
-                <option value="unpaid">Belum Lunas / Berjalan</option>
-                <option value="paid">Sudah Lunas</option>
-                <option value="overdue">⚠️ Terlambat / Jatuh Tempo</option>
+                <option value="date_desc">Tanggal: Terbaru</option>
+                <option value="date_asc">Tanggal: Terlama</option>
+                <option value="amount_desc">Nominal Terbesar</option>
+                <option value="amount_asc">Nominal Terkecil</option>
               </select>
             </div>
-          ) : (
-            <>
-              {/* Category Filter */}
-              <div>
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-colors"
-                >
-                  <option value="all">Semua Kategori</option>
-                  {availableCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+          </div>
+
+          {!isDebtView && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1 overflow-x-auto">
+                <span className="text-slate-400 dark:text-slate-500 mr-1 shrink-0">Sumber:</span>
+                {(['all', 'ai_chat', 'receipt_scan', 'manual'] as const).map((src) => (
+                  <button
+                    key={src}
+                    onClick={() => setSourceFilter(src)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      sourceFilter === src
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {src === 'all'
+                      ? 'Semua'
+                      : src === 'ai_chat'
+                      ? 'AI Chat'
+                      : src === 'receipt_scan'
+                      ? 'Scan Struk'
+                      : 'Manual'}
+                  </button>
+                ))}
               </div>
 
-              {/* Account Filter */}
-              <div>
-                <select
-                  value={accountFilter}
-                  onChange={(e) => setAccountFilter(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-colors"
-                >
-                  <option value="all">Semua Akun / Dompet</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {filteredTransactions.length} dari {transactions.length} transaksi
               </div>
-            </>
+            </div>
           )}
-
-          {/* Sort By */}
-          <div>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-colors"
-            >
-              <option value="date_desc">Tanggal: Terbaru</option>
-              <option value="date_asc">Tanggal: Terlama</option>
-              <option value="amount_desc">Nominal Terbesar</option>
-              <option value="amount_asc">Nominal Terkecil</option>
-            </select>
-          </div>
         </div>
-
-        {/* Sub-Filters for Standard Transactions: Source */}
-        {!isDebtView && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              <span className="text-slate-500 dark:text-slate-400 font-bold shrink-0">Sumber:</span>
-              {['all', 'ai_chat', 'receipt_scan', 'manual'].map((src) => (
-                <button
-                  key={src}
-                  onClick={() => setSourceFilter(src)}
-                  className={`px-3 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                    sourceFilter === src
-                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                  }`}
-                >
-                  {src === 'all'
-                    ? 'Semua'
-                    : src === 'ai_chat'
-                    ? '💬 AI Chat'
-                    : src === 'receipt_scan'
-                    ? '📸 Scan Struk'
-                    : '✏️ Manual'}
-                </button>
-              ))}
-            </div>
-
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-              Menampilkan {filteredTransactions.length} dari {transactions.length} transaksi
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Main Table Display */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm transition-colors">
         {/* Bulk Action Toolbar if items are selected */}
         {selectedTxIds.length > 0 && !isDebtView && (
           <div className="bg-indigo-50 dark:bg-indigo-950/80 border-b border-indigo-100 dark:border-indigo-900/60 p-3 sm:px-6 flex items-center justify-between gap-3 animate-in fade-in">
@@ -918,58 +885,48 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                             {tx.title}
                           </span>
                           {tx.receiptImage && (
                             <span
                               title="Ada foto struk terlampir"
-                              className="text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800 px-2 py-0.5 rounded-full font-bold flex items-center gap-1"
+                              className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium inline-flex items-center gap-0.5"
                             >
-                              <Camera className="w-2.5 h-2.5" />
-                              Struk
+                              <Camera className="w-3 h-3" />
                             </span>
                           )}
-                          {/* Sisa Kas Berjalan Badge pada Setiap Baris Transaksi */}
-                          <span
-                            className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg border ${
-                              runningKas >= 0
-                                ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                                : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                            }`}
-                            title="Sisa Kas Berjalan setelah transaksi ini dieksekusi"
-                          >
-                            Sisa Kas: {formatMoney(runningKas)}
-                          </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                           <span>{formatDateIndo(tx.date)}</span>
-                          <span>•</span>
-                          <span className="text-slate-800 dark:text-slate-200 font-semibold">{tx.category}</span>
-                          <span>•</span>
-                          <span className="text-slate-600 dark:text-slate-400">{acc?.name || 'Rekening'}</span>
-                          {tx.paymentMethod && (
+                          {!isTransactionEffectiveOnOrBefore(tx, todayStr) && (
                             <>
-                              <span>•</span>
-                              <span className="text-slate-500 dark:text-slate-400">{tx.paymentMethod}</span>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                              <span className="text-amber-600 dark:text-amber-400 font-medium">Terjadwal</span>
                             </>
                           )}
-                          {/* Source Tag */}
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
+                          <span className="text-slate-700 dark:text-slate-300 font-medium">{tx.category}</span>
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
+                          <span>{acc?.name || 'Rekening'}</span>
+                          {tx.paymentMethod && (
+                            <>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                              <span>{tx.paymentMethod}</span>
+                            </>
+                          )}
                           {tx.source === 'ai_chat' && (
-                            <span className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-100 dark:border-emerald-800">
-                              AI Chat
-                            </span>
+                            <>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                              <span className="text-emerald-600 dark:text-emerald-400">AI Chat</span>
+                            </>
                           )}
                           {tx.source === 'receipt_scan' && (
-                            <span className="bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-blue-100 dark:border-blue-800">
-                              Scan Struk
-                            </span>
-                          )}
-                          {tx.source === 'manual' && (
-                            <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700">
-                              Manual
-                            </span>
+                            <>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                              <span className="text-indigo-600 dark:text-indigo-400">Scan Struk</span>
+                            </>
                           )}
                         </div>
                       </div>

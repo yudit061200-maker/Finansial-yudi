@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Budget, FinancialGoal, Transaction, Account } from '../types/finance';
-import { formatRupiah, formatDateIndo, DEFAULT_CATEGORIES } from '../utils/formatters';
+import { formatRupiah, formatDateIndo, getTodayDateString, DEFAULT_CATEGORIES } from '../utils/formatters';
+import { normalizeTxDateYMD } from '../utils/cashflow';
 import confetti from 'canvas-confetti';
 import { ConfirmModal } from './ConfirmModal';
 import {
@@ -124,19 +125,18 @@ export const BudgetsAndGoals: React.FC<BudgetsAndGoalsProps> = ({
     setShowGoalModal(true);
   };
 
-  // Calculate current month's expenses per category for budgets
+  // Calculate current month's expenses per category for budgets (up to today)
   const budgetProgressList = useMemo(() => {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
+    const todayStr = getTodayDateString();
+    const currentMonthPrefix = todayStr.slice(0, 7);
 
     const spentMap = new Map<string, number>();
 
     transactions
       .filter((t) => {
         if (t.type !== 'expense') return false;
-        const d = new Date(t.date);
-        return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+        const txYMD = normalizeTxDateYMD(t.date);
+        return Boolean(txYMD) && txYMD <= todayStr && txYMD.startsWith(currentMonthPrefix);
       })
       .forEach((t) => {
         spentMap.set(t.category, (spentMap.get(t.category) || 0) + t.amount);
