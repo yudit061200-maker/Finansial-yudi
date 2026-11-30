@@ -18,9 +18,11 @@ import {
   isValidPinFormat,
   saveAppLockConfig,
   clearAppLockConfig,
+  toCloudPinLockPayload,
   checkBiometricSupport,
   registerBiometricCredential,
 } from '../utils/appLock';
+import { saveCloudAppLock, disableCloudAppLock } from '../services/firebaseDb';
 
 interface AppLockSettingsModalProps {
   isOpen: boolean;
@@ -98,12 +100,15 @@ export const AppLockSettingsModal: React.FC<AppLockSettingsModalProps> = ({
         lockoutUntil: null,
         updatedAt: new Date().toISOString(),
       };
+      await saveCloudAppLock(toCloudPinLockPayload(nextConfig));
       saveAppLockConfig(nextConfig);
       onConfigUpdate(nextConfig);
       setNewPin('');
       setConfirmPin('');
       setMode('overview');
-      onShowToast?.('Kunci PIN 6 digit berhasil diaktifkan.');
+      onShowToast?.('PIN 6 digit aktif & tersinkron ke semua perangkat.');
+    } catch {
+      setErrorMsg('Gagal menyimpan PIN ke cloud. Periksa koneksi internet lalu coba lagi.');
     } finally {
       setIsSaving(false);
     }
@@ -143,13 +148,16 @@ export const AppLockSettingsModal: React.FC<AppLockSettingsModalProps> = ({
         lockoutUntil: null,
         updatedAt: new Date().toISOString(),
       };
+      await saveCloudAppLock(toCloudPinLockPayload(nextConfig));
       saveAppLockConfig(nextConfig);
       onConfigUpdate(nextConfig);
       setCurrentPin('');
       setNewPin('');
       setConfirmPin('');
       setMode('overview');
-      onShowToast?.('PIN berhasil diperbarui.');
+      onShowToast?.('PIN 6 digit berhasil diperbarui di semua perangkat.');
+    } catch {
+      setErrorMsg('Gagal memperbarui PIN ke cloud. Periksa koneksi internet lalu coba lagi.');
     } finally {
       setIsSaving(false);
     }
@@ -172,11 +180,14 @@ export const AppLockSettingsModal: React.FC<AppLockSettingsModalProps> = ({
         setErrorMsg('PIN yang dimasukkan salah.');
         return;
       }
+      await disableCloudAppLock();
       clearAppLockConfig();
       onConfigUpdate(null);
       setCurrentPin('');
-      onShowToast?.('Kunci aplikasi telah dinonaktifkan.');
+      onShowToast?.('Kunci PIN dinonaktifkan di semua perangkat.');
       onClose();
+    } catch {
+      setErrorMsg('Gagal menonaktifkan kunci di cloud. Periksa koneksi internet lalu coba lagi.');
     } finally {
       setIsSaving(false);
     }
@@ -229,6 +240,9 @@ export const AppLockSettingsModal: React.FC<AppLockSettingsModalProps> = ({
     };
     saveAppLockConfig(nextConfig);
     onConfigUpdate(nextConfig);
+    saveCloudAppLock(toCloudPinLockPayload(nextConfig)).catch(() => {
+      // Keep local update if offline
+    });
   };
 
   const autoLockOptions: Array<{ id: AutoLockOption; label: string }> = [
@@ -294,13 +308,13 @@ export const AppLockSettingsModal: React.FC<AppLockSettingsModalProps> = ({
 
                 <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-500 dark:text-slate-400">PIN 6 Digit</span>
+                    <span className="text-slate-500 dark:text-slate-400">PIN 6 Digit (Cloud)</span>
                     <span className="font-medium text-slate-900 dark:text-white">
-                      {config?.enabled ? 'Terpasang' : 'Belum diatur'}
+                      {config?.enabled ? 'Tersinkron' : 'Belum diatur'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-500 dark:text-slate-400">Biometrik</span>
+                    <span className="text-slate-500 dark:text-slate-400">Biometrik (Perangkat ini)</span>
                     <span className="font-medium text-slate-900 dark:text-white">
                       {config?.biometricEnabled ? 'Aktif' : 'Nonaktif'}
                     </span>
@@ -325,10 +339,10 @@ export const AppLockSettingsModal: React.FC<AppLockSettingsModalProps> = ({
               <div className="p-3.5 rounded-xl border border-slate-200/70 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-1.5 leading-relaxed">
                 <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Perlindungan Perangkat</span>
+                  <span>Sinkronisasi & Keamanan</span>
                 </div>
                 <p>
-                  PIN dienkripsi secara acak sebelum disimpan dan tidak pernah dicatat dalam teks biasa. Data biometrik (sidik jari / Face ID) tetap tersimpan aman di sensor perangkat Anda.
+                  PIN 6 digit dienkripsi secara acak sebelum disinkronkan ke cloud sehingga berlaku di semua perangkat Anda. Sensor biometrik (sidik jari / Face ID) tetap disimpan khusus di masing-masing perangkat.
                 </p>
               </div>
             </div>

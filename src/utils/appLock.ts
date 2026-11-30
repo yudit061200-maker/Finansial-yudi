@@ -157,6 +157,47 @@ export function clearAppLockConfig(): void {
   }
 }
 
+export interface CloudPinLockPayload {
+  enabled: boolean;
+  pinHash: string;
+  pinSalt: string;
+  autoLock: AutoLockOption;
+  updatedAt: string;
+}
+
+/**
+ * Extract only the cloud-safe fields (never includes device-local biometric credential IDs).
+ */
+export function toCloudPinLockPayload(config: AppLockConfig): CloudPinLockPayload {
+  return {
+    enabled: config.enabled,
+    pinHash: config.pinHash,
+    pinSalt: config.pinSalt,
+    autoLock: config.autoLock,
+    updatedAt: config.updatedAt,
+  };
+}
+
+/**
+ * Merge cloud-synced PIN settings with this device's local biometric registration & cooldown counters.
+ */
+export function mergeCloudAndLocalLockConfig(
+  cloud: CloudPinLockPayload,
+  local: AppLockConfig | null
+): AppLockConfig {
+  return {
+    enabled: cloud.enabled,
+    pinHash: cloud.pinHash,
+    pinSalt: cloud.pinSalt,
+    autoLock: cloud.autoLock,
+    updatedAt: cloud.updatedAt,
+    biometricEnabled: Boolean(local?.biometricEnabled && local?.biometricCredentialId),
+    biometricCredentialId: local?.biometricCredentialId,
+    failedAttempts: local?.failedAttempts ?? 0,
+    lockoutUntil: local?.lockoutUntil ?? null,
+  };
+}
+
 /**
  * Check whether WebAuthn Platform Biometric Authenticator (Face ID, Touch ID, Windows Hello, Android Biometrics)
  * is available in this browser/device context.

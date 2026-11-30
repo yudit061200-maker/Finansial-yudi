@@ -44,6 +44,7 @@ const COLLECTIONS = {
   WORK_SCHEDULES: 'work_schedules',
   SALARY_SETTINGS: 'salary_settings',
   SYSTEM_META: 'system_meta',
+  APP_SECURITY: 'app_security',
 };
 
 export enum OperationType {
@@ -639,6 +640,79 @@ export async function saveSalarySettingsToFirestore(settings: { employeeName: st
     }, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${COLLECTIONS.SALARY_SETTINGS}/general`);
+  }
+}
+
+// Cloud-synced App Lock (Salted PBKDF2 PIN hash & auto-lock only — biometrics remain device-local)
+export interface CloudAppLockData {
+  enabled: boolean;
+  pinHash: string;
+  pinSalt: string;
+  autoLock: 'never' | 'immediate' | '1m' | '5m';
+  updatedAt: string;
+}
+
+const APP_LOCK_DOC_ID = 'pin_lock';
+
+export function subscribeCloudAppLock(
+  onUpdate: (data: CloudAppLockData | null, exists: boolean) => void,
+  onError?: (error: unknown) => void
+) {
+  const docRef = doc(db, COLLECTIONS.APP_SECURITY, APP_LOCK_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null, false);
+        return;
+      }
+      const raw = snap.data() as Partial<CloudAppLockData>;
+      const autoLock =
+        raw.autoLock === 'immediate' ||
+        raw.autoLock === '1m' ||
+        raw.autoLock === '5m' ||
+        raw.autoLock === 'never'
+          ? raw.autoLock
+          : '1m';
+      onUpdate(
+        {
+          enabled: Boolean(raw.enabled && typeof raw.pinHash === 'string' && raw.pinHash && typeof raw.pinSalt === 'string' && raw.pinSalt),
+          pinHash: typeof raw.pinHash === 'string' ? raw.pinHash : '',
+          pinSalt: typeof raw.pinSalt === 'string' ? raw.pinSalt : '',
+          autoLock,
+          updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+        },
+        true
+      );
+    },
+    (error) => {
+      console.error('Firestore app lock subscription error:', error);
+      onError?.(error);
+    }
+  );
+}
+
+export async function saveCloudAppLock(data: CloudAppLockData): Promise<void> {
+  try {
+    const ref = doc(db, COLLECTIONS.APP_SECURITY, APP_LOCK_DOC_ID);
+    await setDoc(ref, cleanForFirestore(data));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTIONS.APP_SECURITY}/${APP_LOCK_DOC_ID}`);
+  }
+}
+
+export async function disableCloudAppLock(): Promise<void> {
+  try {
+    const ref = doc(db, COLLECTIONS.APP_SECURITY, APP_LOCK_DOC_ID);
+    await setDoc(ref, {
+      enabled: false,
+      pinHash: '',
+      pinSalt: '',
+      autoLock: '1m',
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTIONS.APP_SECURITY}/${APP_LOCK_DOC_ID}`);
   }
 }
 

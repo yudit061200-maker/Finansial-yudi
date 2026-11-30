@@ -169,6 +169,19 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "employeeName"]
+    },
+    "AppSecurityLock": {
+      "title": "AppSecurityLock",
+      "description": "Cloud-synced salted PBKDF2-SHA256 PIN lock configuration (never stores plaintext PIN or device-local biometric keys)",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "pinHash": { "type": "string" },
+        "pinSalt": { "type": "string" },
+        "autoLock": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["enabled", "updatedAt"]
     }
   },
   "firestore": {
@@ -207,6 +220,10 @@
     "/salary_settings/{settingId}": {
       "schema": "SalarySettings",
       "description": "Global salary calculator settings"
+    },
+    "/app_security/{settingId}": {
+      "schema": "AppSecurityLock",
+      "description": "Cloud-synced 6-digit PIN hash and auto-lock settings"
     }
   }
 }

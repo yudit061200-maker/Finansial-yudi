@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Account,
   Transaction,
@@ -30,6 +30,8 @@ import {
   resetAllFirestoreData,
   updateAccountBalanceInFirestore,
   deleteTransactionsByAccountId,
+  subscribeCloudAppLock,
+  saveCloudAppLock,
 } from './services/firebaseDb';
 import { Header, NavTab } from './components/Header';
 import { Sidebar } from './components/Sidebar';
@@ -50,7 +52,14 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { AppLockScreen } from './components/AppLockScreen';
 import { AppLockSettingsModal } from './components/AppLockSettingsModal';
-import { AppLockConfig, loadAppLockConfig } from './utils/appLock';
+import {
+  AppLockConfig,
+  loadAppLockConfig,
+  saveAppLockConfig,
+  clearAppLockConfig,
+  mergeCloudAndLocalLockConfig,
+  toCloudPinLockPayload,
+} from './utils/appLock';
 import { useTheme } from './context/ThemeContext';
 import {
   getCashSummary,
@@ -65,10 +74,24 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const { isThemeModalOpen, setIsThemeModalOpen } = useTheme();
 
-  // App Lock (PIN & Biometrics) — unlock flag is strictly in-memory
+  // App Lock (Cloud-synced 6-digit PIN + Device-local Biometrics) — unlock flag is strictly in-memory
   const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(() => loadAppLockConfig());
   const [isAppUnlocked, setIsAppUnlocked] = useState<boolean>(() => !loadAppLockConfig()?.enabled);
+  const [isLockCloudReady, setIsLockCloudReady] = useState<boolean>(false);
   const [isAppLockModalOpen, setIsAppLockModalOpen] = useState<boolean>(false);
+  const hasUnlockedSessionRef = useRef<boolean>(false);
+
+  const handleUnlockApp = () => {
+    hasUnlockedSessionRef.current = true;
+    setIsAppUnlocked(true);
+  };
+
+  const handleLockAppNow = () => {
+    hasUnlockedSessionRef.current = false;
+    setIsCommandPaletteOpen(false);
+    setIsAppLockModalOpen(false);
+    setIsAppUnlocked(false);
+  };
 
   // Privacy Mode (hide/show sensitive amounts)
   const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
@@ -140,7 +163,7 @@ export default function App() {
   // Global keyboard shortcut for Command Palette (Ctrl+K or ⌘K)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (appLockConfig?.enabled && !isAppUnlocked) return;
+      if (!isLockCloudReady || (appLockConfig?.enabled && !isAppUnlocked)) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
@@ -148,7 +171,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [appLockConfig?.enabled, isAppUnlocked]);
+  }, [isLockCloudReady, appLockConfig?.enabled, isAppUnlocked]);
 
   // Auto-lock timer & tab visibility protection
   useEffect(() => {
@@ -157,6 +180,7 @@ export default function App() {
     if (mode === 'never') return;
 
     const lockNow = () => {
+      hasUnlockedSessionRef.current = false;
       setIsCommandPaletteOpen(false);
       setIsAppLockModalOpen(false);
       setIsAppUnlocked(false);
@@ -225,9 +249,70 @@ export default function App() {
     }
   }, []);
 
-  // Real-time Firestore synchronization (gated while app lock is locked)
+  // Synchronize 6-digit PIN lock settings across all devices via Cloud Firestore
   useEffect(() => {
-    if (appLockConfig?.enabled && !isAppUnlocked) return;
+    let settled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setIsLockCloudReady(true);
+      }
+    }, 4000);
+
+    const unsubLock = subscribeCloudAppLock(
+      (cloudData, exists) => {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+
+        const local = loadAppLockConfig();
+
+        if (exists && cloudData) {
+          if (cloudData.enabled) {
+            const merged = mergeCloudAndLocalLockConfig(cloudData, local);
+            saveAppLockConfig(merged);
+            setAppLockConfig(merged);
+            if (!hasUnlockedSessionRef.current) {
+              setIsAppUnlocked(false);
+            }
+          } else {
+            // Explicitly disabled from cloud on any device
+            clearAppLockConfig();
+            setAppLockConfig(null);
+            setIsAppUnlocked(true);
+          }
+        } else if (local?.enabled && local.pinHash && local.pinSalt) {
+          // One-time auto-migration for devices that created a local PIN before cloud sync
+          setAppLockConfig(local);
+          if (!hasUnlockedSessionRef.current) {
+            setIsAppUnlocked(false);
+          }
+          saveCloudAppLock(toCloudPinLockPayload(local)).catch((err) => {
+            console.warn('Auto-migrate PIN to cloud notice:', err);
+          });
+        } else {
+          setAppLockConfig(null);
+          setIsAppUnlocked(true);
+        }
+
+        setIsLockCloudReady(true);
+      },
+      () => {
+        // Offline fallback: use local cache
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        setIsLockCloudReady(true);
+      }
+    );
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubLock();
+    };
+  }, []);
+
+  // Real-time Firestore synchronization (gated while checking cloud lock or while locked)
+  useEffect(() => {
+    if (!isLockCloudReady || (appLockConfig?.enabled && !isAppUnlocked)) return;
     // Check and seed initial data once if this Firestore project is brand new
     seedFirestoreIfEmpty()
       .then(() => {
@@ -282,7 +367,7 @@ export default function App() {
       unsubDebts();
       unsubChat();
     };
-  }, [appLockConfig?.enabled, isAppUnlocked]);
+  }, [isLockCloudReady, appLockConfig?.enabled, isAppUnlocked]);
 
   // Dynamically calculate financial health score based on effective data through today
   const healthScore: FinancialHealthScore = useMemo(() => {
@@ -656,16 +741,32 @@ export default function App() {
     }
   };
 
+  // Wait for initial cloud lock check on fresh devices before showing workspace (prevents data flash)
+  if (!isLockCloudReady && !appLockConfig?.enabled) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex items-center justify-center p-6 select-none">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+            <Loader2 className="w-5 h-5 animate-spin" />
+          </div>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Memeriksa keamanan aplikasi...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   // Render full-screen PIN / Biometric lock gate before mounting sensitive financial workspace
   if (appLockConfig?.enabled && !isAppUnlocked) {
     return (
       <AppLockScreen
         config={appLockConfig}
-        onUnlock={() => setIsAppUnlocked(true)}
+        onUnlock={handleUnlockApp}
         onConfigUpdate={(next) => {
           setAppLockConfig(next);
           if (!next || !next.enabled) {
-            setIsAppUnlocked(true);
+            handleUnlockApp();
           }
         }}
       />
@@ -711,7 +812,7 @@ export default function App() {
           isDbConnected={isDbLoaded}
           isAppLockEnabled={Boolean(appLockConfig?.enabled)}
           onOpenAppLockSettings={() => setIsAppLockModalOpen(true)}
-          onLockAppNow={() => setIsAppUnlocked(false)}
+          onLockAppNow={handleLockAppNow}
         />
 
         {/* Dynamic Main Content Workspace */}
@@ -970,12 +1071,13 @@ export default function App() {
         config={appLockConfig}
         onClose={() => setIsAppLockModalOpen(false)}
         onConfigUpdate={(next) => {
+          hasUnlockedSessionRef.current = true;
           setAppLockConfig(next);
           if (!next || !next.enabled) {
             setIsAppUnlocked(true);
           }
         }}
-        onLockNow={() => setIsAppUnlocked(false)}
+        onLockNow={handleLockAppNow}
         onShowToast={showToast}
       />
 

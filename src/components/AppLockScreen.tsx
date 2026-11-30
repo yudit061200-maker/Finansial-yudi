@@ -16,6 +16,7 @@ import {
   saveAppLockConfig,
   clearAppLockConfig,
 } from '../utils/appLock';
+import { disableCloudAppLock } from '../services/firebaseDb';
 
 interface AppLockScreenProps {
   config: AppLockConfig;
@@ -34,6 +35,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const [isBiometricLoading, setIsBiometricLoading] = useState<boolean>(false);
   const [cooldownSeconds, setCooldownSeconds] = useState<number>(0);
   const [showForgotConfirm, setShowForgotConfirm] = useState<boolean>(false);
+  const [isResettingLock, setIsResettingLock] = useState<boolean>(false);
   const autoPromptedRef = useRef<boolean>(false);
 
   // Sync cooldown countdown if locked out
@@ -188,10 +190,19 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleDigit, handleBackspace, showForgotConfirm]);
 
-  const handleResetLock = () => {
-    clearAppLockConfig();
-    onConfigUpdate(null);
-    onUnlock();
+  const handleResetLock = async () => {
+    if (isResettingLock) return;
+    setIsResettingLock(true);
+    try {
+      await disableCloudAppLock().catch(() => {
+        // Proceed with local clear if offline
+      });
+      clearAppLockConfig();
+      onConfigUpdate(null);
+      onUnlock();
+    } finally {
+      setIsResettingLock(false);
+    }
   };
 
   return (
@@ -221,24 +232,27 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 <span>Reset Kunci Aplikasi?</span>
               </div>
               <p className="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
-                Kunci PIN & biometrik pada perangkat ini akan dinonaktifkan sementara agar Anda bisa masuk kembali. Data transaksi keuangan Anda tidak terhapus.
+                Kunci PIN 6 digit di cloud dan biometrik pada perangkat ini akan dinonaktifkan agar Anda bisa masuk kembali. Data transaksi keuangan Anda tidak terhapus.
               </p>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={isResettingLock}
                 onClick={() => setShowForgotConfirm(false)}
-                className="flex-1 py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                className="flex-1 py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Kembali
               </button>
               <button
                 type="button"
+                disabled={isResettingLock}
                 onClick={handleResetLock}
-                className="flex-1 py-2.5 px-3 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+                className="flex-1 py-2.5 px-3 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
               >
-                Nonaktifkan Kunci
+                {isResettingLock && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Nonaktifkan Kunci</span>
               </button>
             </div>
           </div>
