@@ -48,6 +48,9 @@ import { AndroidBottomNav } from './components/AndroidBottomNav';
 import { AndroidInstallModal } from './components/AndroidInstallModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
+import { AppLockScreen } from './components/AppLockScreen';
+import { AppLockSettingsModal } from './components/AppLockSettingsModal';
+import { AppLockConfig, loadAppLockConfig } from './utils/appLock';
 import { useTheme } from './context/ThemeContext';
 import {
   getCashSummary,
@@ -61,6 +64,11 @@ import { RotateCcw, Check, CloudCheck, Loader2, Smartphone } from 'lucide-react'
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const { isThemeModalOpen, setIsThemeModalOpen } = useTheme();
+
+  // App Lock (PIN & Biometrics) — unlock flag is strictly in-memory
+  const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(() => loadAppLockConfig());
+  const [isAppUnlocked, setIsAppUnlocked] = useState<boolean>(() => !loadAppLockConfig()?.enabled);
+  const [isAppLockModalOpen, setIsAppLockModalOpen] = useState<boolean>(false);
 
   // Privacy Mode (hide/show sensitive amounts)
   const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
@@ -132,6 +140,7 @@ export default function App() {
   // Global keyboard shortcut for Command Palette (Ctrl+K or ⌘K)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (appLockConfig?.enabled && !isAppUnlocked) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
@@ -139,7 +148,63 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [appLockConfig?.enabled, isAppUnlocked]);
+
+  // Auto-lock timer & tab visibility protection
+  useEffect(() => {
+    if (!appLockConfig?.enabled || !isAppUnlocked) return;
+    const mode = appLockConfig.autoLock;
+    if (mode === 'never') return;
+
+    const lockNow = () => {
+      setIsCommandPaletteOpen(false);
+      setIsAppLockModalOpen(false);
+      setIsAppUnlocked(false);
+    };
+
+    if (mode === 'immediate') {
+      const handleVisibility = () => {
+        if (document.hidden) {
+          lockNow();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibility);
+      return () => document.removeEventListener('visibilitychange', handleVisibility);
+    }
+
+    const thresholdMs = mode === '5m' ? 5 * 60 * 1000 : 60 * 1000;
+    let idleTimer: number | null = null;
+    let hiddenAt: number | null = null;
+
+    const resetIdleTimer = () => {
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(lockNow, thresholdMs);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+      } else if (hiddenAt !== null) {
+        if (Date.now() - hiddenAt >= thresholdMs) {
+          lockNow();
+          return;
+        }
+        hiddenAt = null;
+        resetIdleTimer();
+      }
+    };
+
+    resetIdleTimer();
+    const activityEvents: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
+    activityEvents.forEach((evt) => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      activityEvents.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [appLockConfig?.enabled, appLockConfig?.autoLock, isAppUnlocked]);
 
   // Handle Android App Shortcuts & URL Query parameters
   useEffect(() => {
@@ -160,8 +225,9 @@ export default function App() {
     }
   }, []);
 
-  // Real-time Firestore synchronization on mount
+  // Real-time Firestore synchronization (gated while app lock is locked)
   useEffect(() => {
+    if (appLockConfig?.enabled && !isAppUnlocked) return;
     // Check and seed initial data once if this Firestore project is brand new
     seedFirestoreIfEmpty()
       .then(() => {
@@ -216,7 +282,7 @@ export default function App() {
       unsubDebts();
       unsubChat();
     };
-  }, []);
+  }, [appLockConfig?.enabled, isAppUnlocked]);
 
   // Dynamically calculate financial health score based on effective data through today
   const healthScore: FinancialHealthScore = useMemo(() => {
@@ -590,6 +656,22 @@ export default function App() {
     }
   };
 
+  // Render full-screen PIN / Biometric lock gate before mounting sensitive financial workspace
+  if (appLockConfig?.enabled && !isAppUnlocked) {
+    return (
+      <AppLockScreen
+        config={appLockConfig}
+        onUnlock={() => setIsAppUnlocked(true)}
+        onConfigUpdate={(next) => {
+          setAppLockConfig(next);
+          if (!next || !next.enabled) {
+            setIsAppUnlocked(true);
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-[#0B0F19] bg-mesh-light dark:bg-mesh-dark text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-300">
       {/* Executive Desktop & Mobile Drawer Sidebar */}
@@ -609,6 +691,8 @@ export default function App() {
         activeDebtsCount={activeDebtsCount}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        isAppLockEnabled={Boolean(appLockConfig?.enabled)}
+        onOpenAppLockSettings={() => setIsAppLockModalOpen(true)}
       />
 
       {/* Main Workspace Column */}
@@ -625,6 +709,9 @@ export default function App() {
           isPrivacyMode={isPrivacyMode}
           onTogglePrivacy={handleTogglePrivacy}
           isDbConnected={isDbLoaded}
+          isAppLockEnabled={Boolean(appLockConfig?.enabled)}
+          onOpenAppLockSettings={() => setIsAppLockModalOpen(true)}
+          onLockAppNow={() => setIsAppUnlocked(false)}
         />
 
         {/* Dynamic Main Content Workspace */}
@@ -875,6 +962,21 @@ export default function App() {
       <ThemeSelectorModal
         isOpen={isThemeModalOpen}
         onClose={() => setIsThemeModalOpen(false)}
+      />
+
+      {/* App Lock (PIN & Biometrics) Settings Modal */}
+      <AppLockSettingsModal
+        isOpen={isAppLockModalOpen}
+        config={appLockConfig}
+        onClose={() => setIsAppLockModalOpen(false)}
+        onConfigUpdate={(next) => {
+          setAppLockConfig(next);
+          if (!next || !next.enabled) {
+            setIsAppUnlocked(true);
+          }
+        }}
+        onLockNow={() => setIsAppUnlocked(false)}
+        onShowToast={showToast}
       />
 
       {/* Global Toast Notification */}

@@ -16,6 +16,7 @@ import {
   RotateCcw,
   X,
   Palette,
+  ShieldCheck,
 } from 'lucide-react';
 import { NavTab } from './Header';
 import { useTheme } from '../context/ThemeContext';
@@ -37,6 +38,8 @@ interface SidebarProps {
   activeDebtsCount: number;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
+  isAppLockEnabled?: boolean;
+  onOpenAppLockSettings?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -53,6 +56,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeDebtsCount,
   isOpenMobile = false,
   onCloseMobile,
+  isAppLockEnabled = false,
+  onOpenAppLockSettings,
 }) => {
   const { theme, toggleTheme, paletteConfig, setIsThemeModalOpen } = useTheme();
 
@@ -209,6 +214,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
           </div>
         ))}
+
+        {onOpenAppLockSettings && (
+          <div className="space-y-0.5 pt-2 border-t border-slate-100 dark:border-slate-800/70">
+            <div className="px-2.5 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+              Keamanan
+            </div>
+            <button
+              onClick={() => {
+                if (isOpenMobile && onCloseMobile) onCloseMobile();
+                onOpenAppLockSettings();
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 ${
+                    isAppLockEnabled
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                />
+                <span className="truncate">PIN & Biometrik</span>
+              </span>
+              {isAppLockEnabled && (
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 ml-2">
+                  Aktif
+                </span>
+              )}
+            </button>
+          </div>
+        )}
       </nav>
 
       {/* Quiet Utility Footer */}

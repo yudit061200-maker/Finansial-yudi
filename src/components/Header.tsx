@@ -7,6 +7,7 @@ import {
   EyeOff,
   Menu,
   Search,
+  Lock,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 
@@ -23,6 +24,9 @@ interface HeaderProps {
   isPrivacyMode?: boolean;
   onTogglePrivacy?: () => void;
   isDbConnected?: boolean;
+  isAppLockEnabled?: boolean;
+  onOpenAppLockSettings?: () => void;
+  onLockAppNow?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -32,6 +36,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileSidebar,
   isPrivacyMode = false,
   onTogglePrivacy,
+  isAppLockEnabled = false,
+  onOpenAppLockSettings,
+  onLockAppNow,
 }) => {
   const { theme, toggleTheme } = useTheme();
 
@@ -107,6 +114,27 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
               >
                 {isPrivacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            )}
+
+            {(onLockAppNow || onOpenAppLockSettings) && (
+              <button
+                onClick={() => {
+                  if (isAppLockEnabled && onLockAppNow) {
+                    onLockAppNow();
+                  } else {
+                    onOpenAppLockSettings?.();
+                  }
+                }}
+                aria-label={isAppLockEnabled ? 'Kunci Aplikasi Sekarang' : 'Atur Kunci PIN & Biometrik'}
+                title={isAppLockEnabled ? 'Kunci Aplikasi Sekarang' : 'Atur Kunci PIN & Biometrik'}
+                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                  isAppLockEnabled
+                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-950/80'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Lock className="w-4 h-4" />
               </button>
             )}
 
