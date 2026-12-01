@@ -4,11 +4,19 @@ import {
   WorkStatus,
   CompanySalaryProfile,
   DayCompanyAssignment,
+  TransportEventOverride,
+  TransportCycleEvent,
 } from '../types/salary';
 import {
   getCutOffDateRange,
   getOrConstructDaySchedule,
   calculateCompanyScheduleAttendance,
+  getPreviousDateStr,
+  formatShortDateLabel,
+  getEffectiveTransportMode,
+  getEffectiveTransportUnitRate,
+  getActiveVariableAllowances,
+  isWorkAttendanceStatus,
   INDONESIAN_HOLIDAYS,
   WORK_STATUS_META,
   BADGE_COLOR_MAP,
@@ -83,12 +91,39 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
 
   // Primary cut-off range to display
   const primaryCutOff = useMemo(() => {
-    const cutOffDay = activeCompany ? activeCompany.cutOffConfig.cutOffDay : 20;
+    const cutOffDay = activeCompany ? activeCompany.cutOffConfig.cutOffDay : 15;
     return getCutOffDateRange(year, month, cutOffDay);
   }, [year, month, activeCompany]);
 
+  const monthNamesShort = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ];
+
   const daysInMonth = new Date(year, month, 0).getDate();
-  const firstDayOfWeek = new Date(year, month - 1, 1).getDay();
+
+  // Active displayed date list: either exact Cut-Off range (e.g. 16 Nov - 15 Des) or Full Calendar Month (1 - 31)
+  const displayedDateList = useMemo(() => {
+    if (calendarViewMode === 'cutoff') {
+      return primaryCutOff.dateList;
+    }
+    const list: string[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      list.push(`${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+    }
+    return list;
+  }, [calendarViewMode, primaryCutOff.dateList, year, month, daysInMonth]);
+
+  const firstDisplayedWeekday = useMemo(() => {
+    if (displayedDateList.length === 0) return 0;
+    const [y, m, d] = displayedDateList[0].split('-').map(Number);
+    return new Date(y, m - 1, d).getDay();
+  }, [displayedDateList]);
+
+  const dayBeforeCutOffStr = useMemo(() => {
+    if (primaryCutOff.dateList.length === 0) return null;
+    return getPreviousDateStr(primaryCutOff.dateList[0]);
+  }, [primaryCutOff.dateList]);
 
   // Navigation handlers
   const handlePrevMonth = () => {
@@ -112,31 +147,48 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
     return getOrConstructDaySchedule(dateStr, schedules, companies);
   };
 
-  // Calculate statistics per company within its own cut-off dates
-  const calculateAttendance = (company: CompanySalaryProfile) => {
-    const cutOff = getCutOffDateRange(year, month, company.cutOffConfig.cutOffDay);
-    const stats = calculateCompanyScheduleAttendance(company.id, schedules, cutOff.dateList, companies);
-    return {
-      ...stats,
-      cutOff,
-    };
-  };
+  // Pre-compute attendance & transport event lookup for all companies
+  const companyStatsMap = useMemo(() => {
+    const map: Record<
+      string,
+      ReturnType<typeof calculateCompanyScheduleAttendance> & {
+        cutOff: ReturnType<typeof getCutOffDateRange>;
+        eventByDate: Record<string, TransportCycleEvent>;
+      }
+    > = {};
 
-  // Batch Patterns
+    companies.forEach((company) => {
+      const cutOff = getCutOffDateRange(year, month, company.cutOffConfig.cutOffDay);
+      const stats = calculateCompanyScheduleAttendance(company.id, schedules, cutOff.dateList, companies);
+      const eventByDate: Record<string, TransportCycleEvent> = {};
+      stats.transportEvents.forEach((evt) => {
+        eventByDate[evt.date] = evt;
+      });
+      map[company.id] = {
+        ...stats,
+        cutOff,
+        eventByDate,
+      };
+    });
+
+    return map;
+  }, [companies, schedules, year, month]);
+
+  // Batch Patterns (applied to currently visible date list: Cut-Off period or Full Month)
   const applyStandardPattern = (pattern: 'senin_jumat' | 'weekend_shift' | 'all_work' | 'all_off') => {
     const newUpdates: Record<string, WorkScheduleDay> = {};
 
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const dObj = new Date(year, month - 1, d);
+    for (const dateStr of displayedDateList) {
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const dObj = new Date(y, m - 1, d);
       const dayOfWeek = dObj.getDay();
       const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
       const isHoliday = !!INDONESIAN_HOLIDAYS[dateStr];
 
-      const current = getDaySchedule(dateStr, d, month, year);
+      const current = getDaySchedule(dateStr, d, m, y);
       const newAssignments = { ...current.assignments };
 
-      companies.forEach((comp, idx) => {
+      companies.forEach((comp) => {
         // If filtering a specific company, only apply to that company
         if (activeCompanyFilter !== 'all' && activeCompanyFilter !== comp.id) {
           return;
@@ -147,17 +199,19 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
             status: isWeekend || isHoliday ? 'off' : 'work',
             shiftName: isWeekend || isHoliday ? 'Libur' : 'Kerja',
             overtimeHours: 0,
+            transportEvent: 'auto',
           };
         } else if (pattern === 'weekend_shift') {
           newAssignments[comp.id] = {
             status: isWeekend ? 'work' : 'off',
             shiftName: isWeekend ? 'Kerja Weekend' : 'Libur',
             overtimeHours: 0,
+            transportEvent: 'auto',
           };
         } else if (pattern === 'all_work') {
-          newAssignments[comp.id] = { status: 'work', shiftName: 'Kerja', overtimeHours: 0 };
+          newAssignments[comp.id] = { status: 'work', shiftName: 'Kerja', overtimeHours: 0, transportEvent: 'auto' };
         } else if (pattern === 'all_off') {
-          newAssignments[comp.id] = { status: 'off', shiftName: 'Libur', overtimeHours: 0 };
+          newAssignments[comp.id] = { status: 'off', shiftName: 'Libur', overtimeHours: 0, transportEvent: 'auto' };
         }
       });
 
@@ -366,14 +420,30 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
       {/* Real-time Summary Cards per Company (Attendance & Cut-off Range) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {companies.map((comp) => {
-          const stats = calculateAttendance(comp);
+          const stats = companyStatsMap[comp.id];
+          if (!stats) return null;
           const meta = BADGE_COLOR_MAP[comp.badgeColor] || BADGE_COLOR_MAP.indigo;
 
-          // Estimated earnings for this company: Gaji Pokok + (Daily Rate * actualWorkingDays) + Tunjangan Harian
+          const transportMode = getEffectiveTransportMode(comp);
+          const transportRate = getEffectiveTransportUnitRate(comp);
+          const computedTransport =
+            transportMode === 'roster_cycle'
+              ? transportRate * stats.transportEventCount
+              : transportMode === 'daily'
+              ? transportRate * stats.actualWorkingDays
+              : transportRate;
+          const variableTotal = getActiveVariableAllowances(comp, year, month).reduce((sum, item) => sum + item.amount, 0);
+
+          // Estimated earnings for this company
           const computedBase = comp.baseSalary || 0;
           const computedDaily = (comp.dailyRate || 0) * stats.actualWorkingDays;
-          const computedTransport = comp.isDailyTransport ? (comp.dailyTransportRate || 0) * stats.actualWorkingDays : comp.transportAllowance;
-          const estGross = computedBase + computedDaily + computedTransport + (comp.fixedAllowance || 0) + (comp.otherAllowance || 0);
+          const estGross =
+            computedBase +
+            computedDaily +
+            computedTransport +
+            (comp.fixedAllowance || 0) +
+            (comp.otherAllowance || 0) +
+            variableTotal;
 
           return (
             <div
@@ -398,7 +468,7 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
                   <button
                     type="button"
                     onClick={() => onEditCompanyModal(comp)}
-                    className="p-1.5 text-xs text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                    className="p-1.5 text-xs text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                   >
                     <Edit className="w-3.5 h-3.5" />
                   </button>
@@ -447,7 +517,26 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
                 </div>
               </div>
 
-              {/* Pay Estimation Bar (Gaji Pokok + Daily Rate) */}
+              {/* Transport Cycle Summary */}
+              {transportMode === 'roster_cycle' && (
+                <div className="mb-2.5 p-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 text-[11px] space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold">
+                      Transport ({stats.transportEventCount}×)
+                    </span>
+                    <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                      {isPrivacyMode ? 'Rp ••••' : formatRupiah(computedTransport)}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                    {stats.transportEvents.length > 0
+                      ? stats.transportEvents.map((e) => e.label).join(' • ')
+                      : 'Belum ada transisi ON/OFF pada periode ini'}
+                  </div>
+                </div>
+              )}
+
+              {/* Pay Estimation Bar */}
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
                 <span className="text-[11px] text-slate-500">Estimasi Bruto:</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">
@@ -461,23 +550,80 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
 
       {/* Main Interactive Calendar Grid */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
-        {/* Calendar Legend Bar */}
+        {/* Calendar Legend & View Mode Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Status Kehadiran:</span>
-            <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-              <span className="text-slate-700 dark:text-slate-300 font-medium text-[11px]">Kerja (Masuk)</span>
+            {/* View Mode Toggle */}
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setCalendarViewMode('cutoff')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                  calendarViewMode === 'cutoff'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Periode Cut-Off ({primaryCutOff.startDisplay.replace(` ${year}`, '')} – {primaryCutOff.endDisplay.replace(` ${year}`, '')})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarViewMode('full_month')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                  calendarViewMode === 'full_month'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Bulan Penuh
+              </button>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
-              <span className="text-slate-600 dark:text-slate-400 text-[11px]">Libur (Off)</span>
+
+            <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                <span className="text-slate-700 dark:text-slate-300 font-medium text-[11px]">Kerja (ON)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+                <span className="text-slate-600 dark:text-slate-400 text-[11px]">Libur (OFF)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
+                  +1× Tr
+                </span>
+                <span className="text-slate-600 dark:text-slate-400 text-[11px]">Hitung Transport</span>
+              </div>
             </div>
           </div>
 
-          <div className="text-[11px] text-slate-400">
-            Tip: <strong>Klik badge</strong> untuk ganti status Kerja/Libur cepat, atau <strong>klik kartu tanggal</strong> untuk atur jam lembur & catatan.
-          </div>
+          {/* Boundary Day (Day before Cut-Off) Quick Status Bar */}
+          {calendarViewMode === 'cutoff' && dayBeforeCutOffStr && activeCompany && (
+            <div className="flex items-center gap-2 text-[11px] bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700">
+              <span className="text-slate-500 dark:text-slate-400">
+                Status tgl {formatShortDateLabel(dayBeforeCutOffStr)} (sebelum cut-off):
+              </span>
+              {(() => {
+                const prevDay = getDaySchedule(dayBeforeCutOffStr);
+                const prevAssign = prevDay.assignments[activeCompany.id];
+                const prevWork = isWorkAttendanceStatus(prevAssign?.status);
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => handleQuickToggle(dayBeforeCutOffStr, activeCompany.id, e)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                      prevWork
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'bg-slate-300 dark:bg-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-400'
+                    }`}
+                    title="Klik untuk ubah status hari sebelum periode tutup buku (menentukan transisi hari pertama)"
+                  >
+                    {prevWork ? 'Kerja (ON)' : 'Libur (OFF)'}
+                  </button>
+                );
+              })()}
+            </div>
+          )}
         </div>
 
         {/* Day Header Row */}
@@ -491,23 +637,23 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
 
         {/* Calendar Days Cells Grid */}
         <div className="grid grid-cols-7 gap-2">
-          {/* Empty cells before month start */}
-          {Array.from({ length: firstDayOfWeek }).map((_, i) => (
+          {/* Empty cells before start weekday */}
+          {Array.from({ length: firstDisplayedWeekday }).map((_, i) => (
             <div
               key={`empty-${i}`}
               className="min-h-[100px] p-2 rounded-2xl bg-slate-50/40 dark:bg-slate-800/20 border border-transparent opacity-30"
             />
           ))}
 
-          {/* Month Day Cells */}
-          {Array.from({ length: daysInMonth }).map((_, i) => {
-            const dayNum = i + 1;
-            const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-            const dayData = getDaySchedule(dateStr, dayNum, month, year);
-            const dObj = new Date(year, month - 1, dayNum);
+          {/* Displayed Day Cells */}
+          {displayedDateList.map((dateStr, i) => {
+            const [y, m, dayNum] = dateStr.split('-').map(Number);
+            const dayData = getDaySchedule(dateStr, dayNum, m, y);
+            const dObj = new Date(y, m - 1, dayNum);
             const isWeekend = dObj.getDay() === 0 || dObj.getDay() === 6;
             const isHoliday = !!dayData.holidayName;
             const isToday = getTodayDateString() === dateStr;
+            const isDifferentMonth = m !== month;
 
             return (
               <div
@@ -523,22 +669,35 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
                 }`}
               >
                 {/* Day Header */}
-                <div className="flex items-center justify-between mb-1.5">
-                  <span
-                    className={`text-xs font-bold font-mono ${
-                      isToday
-                        ? 'w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center'
-                        : isHoliday || isWeekend
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-800 dark:text-slate-200'
-                    }`}
-                  >
-                    {dayNum}
-                  </span>
+                <div className="flex items-center justify-between mb-1.5 gap-1">
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`text-xs font-bold font-mono ${
+                        isToday
+                          ? 'w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center'
+                          : isHoliday || isWeekend
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {dayNum}
+                    </span>
+                    {calendarViewMode === 'cutoff' && (
+                      <span
+                        className={`text-[9px] font-semibold ${
+                          isDifferentMonth
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {monthNamesShort[m - 1]}
+                      </span>
+                    )}
+                  </div>
 
                   {isHoliday && (
                     <span
-                      className="text-[9px] text-rose-600 dark:text-rose-400 truncate max-w-[65px] font-medium"
+                      className="text-[9px] text-rose-600 dark:text-rose-400 truncate max-w-[55px] font-medium"
                       title={dayData.holidayName}
                     >
                       Libur
@@ -554,22 +713,32 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
                       const assignment = dayData.assignments[comp.id] || { status: 'off', overtimeHours: 0 };
                       const statusMeta = WORK_STATUS_META[assignment.status] || WORK_STATUS_META.off;
                       const compColor = BADGE_COLOR_MAP[comp.badgeColor] || BADGE_COLOR_MAP.indigo;
+                      const transportEvent =
+                        getEffectiveTransportMode(comp) === 'roster_cycle'
+                          ? companyStatsMap[comp.id]?.eventByDate[dateStr]
+                          : undefined;
 
                       return (
-                        <div
-                          key={comp.id}
-                          onClick={(e) => handleQuickToggle(dateStr, comp.id, e)}
-                          title={`${comp.companyName}: ${statusMeta.label}${assignment.overtimeHours ? ` (Lembur ${assignment.overtimeHours} jam)` : ''}. Klik untuk ganti status.`}
-                          className={`px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center justify-between gap-1 transition-transform hover:scale-[1.02] ${statusMeta.bgColor} ${statusMeta.textColor} ${statusMeta.borderColor}`}
-                        >
-                          <div className="flex items-center gap-1 truncate">
-                            <span className={`w-1.5 h-1.5 rounded-full ${compColor.dot} shrink-0`}></span>
-                            <span className="truncate max-w-[55px]">{comp.companyName.split(' ')[0]}</span>
+                        <div key={comp.id} className="space-y-0.5">
+                          <div
+                            onClick={(e) => handleQuickToggle(dateStr, comp.id, e)}
+                            title={`${comp.companyName}: ${statusMeta.label}${assignment.overtimeHours ? ` (Lembur ${assignment.overtimeHours} jam)` : ''}. Klik untuk ganti status.`}
+                            className={`px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center justify-between gap-1 transition-transform hover:scale-[1.02] ${statusMeta.bgColor} ${statusMeta.textColor} ${statusMeta.borderColor}`}
+                          >
+                            <div className="flex items-center gap-1 truncate">
+                              <span className={`w-1.5 h-1.5 rounded-full ${compColor.dot} shrink-0`}></span>
+                              <span className="truncate max-w-[50px]">{comp.companyName.split(' ')[0]}</span>
+                            </div>
+                            <span className="font-mono text-[9px] shrink-0 font-bold">
+                              {statusMeta.shortLabel}
+                              {assignment.overtimeHours ? ` +${assignment.overtimeHours}j` : ''}
+                            </span>
                           </div>
-                          <span className="font-mono text-[9px] shrink-0 font-bold">
-                            {statusMeta.shortLabel}
-                            {assignment.overtimeHours ? ` +${assignment.overtimeHours}j` : ''}
-                          </span>
+                          {transportEvent && (
+                            <div className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold font-mono flex items-center justify-between">
+                              <span>+1× Tr ({transportEvent.type.toUpperCase()})</span>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -707,6 +876,52 @@ export const WorkScheduleCalendar: React.FC<WorkScheduleCalendarProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {/* Transport Event Override for Cut-Off ON/OFF Mode */}
+                      {getEffectiveTransportMode(comp) === 'roster_cycle' && (
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                            Perhitungan Transport Tanggal Ini:
+                          </label>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(
+                              [
+                                { id: 'auto', label: 'Otomatis' },
+                                { id: 'on', label: 'ON (+1×)' },
+                                { id: 'off', label: 'OFF (+1×)' },
+                                { id: 'none', label: 'Abaikan' },
+                              ] as Array<{ id: TransportEventOverride; label: string }>
+                            ).map((opt) => {
+                              const active = (assignment.transportEvent || 'auto') === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onUpdateScheduleDay(selectedDate, {
+                                      ...selectedDayData,
+                                      assignments: {
+                                        ...selectedDayData.assignments,
+                                        [comp.id]: {
+                                          ...assignment,
+                                          transportEvent: opt.id,
+                                        },
+                                      },
+                                    });
+                                  }}
+                                  className={`px-1.5 py-1.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-indigo-600 text-white shadow-xs'
+                                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 gap-3 pt-1">
                         <div>

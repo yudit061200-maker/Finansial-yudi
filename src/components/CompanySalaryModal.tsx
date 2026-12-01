@@ -4,8 +4,16 @@ import {
   EmploymentType,
   PtkpStatus,
   BadgeColor,
+  TransportCalculationMode,
+  VariableAllowanceItem,
 } from '../types/salary';
-import { BADGE_COLOR_MAP } from '../utils/scheduleHelper';
+import {
+  BADGE_COLOR_MAP,
+  formatPeriodKey,
+  getEffectiveTransportMode,
+  getEffectiveTransportUnitRate,
+  getNormalizedVariableAllowances,
+} from '../utils/scheduleHelper';
 import { calculateSalary } from '../utils/salaryCalculator';
 import { formatRupiah } from '../utils/formatters';
 import {
@@ -25,6 +33,7 @@ import {
   TrendingUp,
   Percent,
   Copy,
+  Gift,
 } from 'lucide-react';
 
 interface CompanySalaryModalProps {
@@ -35,6 +44,8 @@ interface CompanySalaryModalProps {
   onDelete?: (companyId: string) => void;
   onDuplicate?: (company: CompanySalaryProfile) => void;
   canDelete?: boolean;
+  periodYear?: number;
+  periodMonth?: number;
 }
 
 const AVAILABLE_COLORS: BadgeColor[] = [
@@ -49,6 +60,11 @@ const AVAILABLE_COLORS: BadgeColor[] = [
   'orange',
 ];
 
+const MONTH_NAMES_ID = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
 export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
   isOpen,
   onClose,
@@ -57,8 +73,15 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
   onDelete,
   onDuplicate,
   canDelete = false,
+  periodYear,
+  periodMonth,
 }) => {
   const isEditing = !!initialData;
+  const nowRef = new Date();
+  const activePeriodYear = periodYear ?? nowRef.getFullYear();
+  const activePeriodMonth = periodMonth ?? nowRef.getMonth() + 1;
+  const activePeriodKey = formatPeriodKey(activePeriodYear, activePeriodMonth);
+  const activePeriodLabel = `${MONTH_NAMES_ID[activePeriodMonth - 1] || ''} ${activePeriodYear}`;
 
   const [activeTab, setActiveTab] = useState<'income' | 'tax_bpjs' | 'cutoff_deductions'>('income');
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
@@ -75,11 +98,14 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
     dailyRate: 150000,
     standardWorkingDays: 22,
     isProratedBaseSalary: false,
-    isDailyTransport: true,
+    transportMode: 'roster_cycle',
+    rosterTransportRate: 500000,
+    isDailyTransport: false,
     dailyTransportRate: 50000,
     fixedAllowance: 1500000,
-    transportAllowance: 0,
+    transportAllowance: 500000,
     otherAllowance: 0,
+    variableAllowances: [],
     overtimeHours: 0,
     overtimeRatePerHour: 0,
     bonusOrThr: 0,
@@ -95,8 +121,8 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
     otherDeduction: 0,
     deductionNotes: '',
     cutOffConfig: {
-      cutOffDay: 20,
-      payDay: 25,
+      cutOffDay: 15,
+      payDay: 20,
     },
     notes: '',
   });
@@ -105,15 +131,25 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
     setIsConfirmingDelete(false);
     setNameError('');
     if (initialData) {
+      const effectiveMode = getEffectiveTransportMode(initialData);
+      const effectiveRosterRate =
+        typeof initialData.rosterTransportRate === 'number' && initialData.rosterTransportRate > 0
+          ? initialData.rosterTransportRate
+          : getEffectiveTransportUnitRate(initialData);
+      const migratedVariableAllowances: VariableAllowanceItem[] =
+        getNormalizedVariableAllowances(initialData);
+
       setFormData({
         ...initialData,
-        // ensure default safe values
         baseSalary: initialData.baseSalary ?? 0,
         dailyRate: initialData.dailyRate ?? 0,
         standardWorkingDays: initialData.standardWorkingDays || 22,
+        transportMode: effectiveMode,
+        rosterTransportRate: effectiveRosterRate,
+        variableAllowances: migratedVariableAllowances,
         cutOffConfig: {
-          cutOffDay: initialData.cutOffConfig?.cutOffDay ?? 20,
-          payDay: initialData.cutOffConfig?.payDay ?? 25,
+          cutOffDay: initialData.cutOffConfig?.cutOffDay ?? 15,
+          payDay: initialData.cutOffConfig?.payDay ?? 20,
         },
       });
     } else {
@@ -127,11 +163,14 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
         dailyRate: 150000,
         standardWorkingDays: 22,
         isProratedBaseSalary: false,
-        isDailyTransport: true,
+        transportMode: 'roster_cycle',
+        rosterTransportRate: 500000,
+        isDailyTransport: false,
         dailyTransportRate: 40000,
         fixedAllowance: 1000000,
-        transportAllowance: 0,
+        transportAllowance: 500000,
         otherAllowance: 0,
+        variableAllowances: [],
         overtimeHours: 0,
         overtimeRatePerHour: 0,
         bonusOrThr: 0,
@@ -147,13 +186,59 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
         otherDeduction: 0,
         deductionNotes: '',
         cutOffConfig: {
-          cutOffDay: 20,
-          payDay: 25,
+          cutOffDay: 15,
+          payDay: 20,
         },
         notes: '',
       });
     }
   }, [initialData, isOpen]);
+
+  const currentTransportMode: TransportCalculationMode = formData.transportMode || 'roster_cycle';
+
+  // Hanya tampilkan & edit tunjangan tidak tetap untuk periode bulan aktif (misal 2026-12)
+  // Item milik bulan lain tetap aman tersimpan di formData.variableAllowances
+  const periodVariableAllowances = (formData.variableAllowances || []).filter(
+    (item) => (item.periodKey || activePeriodKey) === activePeriodKey
+  );
+
+  const handleAddVariableAllowance = (
+    presetName: string,
+    category: VariableAllowanceItem['category'],
+    defaultAmount = 0
+  ) => {
+    const newItem: VariableAllowanceItem = {
+      id: `var_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: presetName,
+      amount: defaultAmount,
+      category,
+      isActive: true,
+      periodKey: activePeriodKey,
+    };
+    setFormData((prev) => ({
+      ...prev,
+      variableAllowances: [...(prev.variableAllowances || []), newItem],
+    }));
+  };
+
+  const handleUpdateVariableAllowance = (
+    itemId: string,
+    patch: Partial<VariableAllowanceItem>
+  ) => {
+    setFormData((prev) => ({
+      ...prev,
+      variableAllowances: (prev.variableAllowances || []).map((item) =>
+        item.id === itemId ? { ...item, ...patch, periodKey: item.periodKey || activePeriodKey } : item
+      ),
+    }));
+  };
+
+  const handleRemoveVariableAllowance = (itemId: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      variableAllowances: (prev.variableAllowances || []).filter((item) => item.id !== itemId),
+    }));
+  };
 
   // Live simulation of calculation
   const simulationResult = React.useMemo(() => {
@@ -163,8 +248,8 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
       companyName: formData.companyName || 'Perusahaan',
       jobTitle: formData.jobTitle || 'Posisi',
       employmentType: formData.employmentType,
-      periodMonth: new Date().getMonth() + 1,
-      periodYear: new Date().getFullYear(),
+      periodMonth: activePeriodMonth,
+      periodYear: activePeriodYear,
       ptkpStatus: formData.ptkpStatus,
       hasNpwp: formData.hasNpwp,
       baseSalary: formData.baseSalary || 0,
@@ -172,14 +257,18 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
       standardWorkingDays: formData.standardWorkingDays || 22,
       actualWorkingDays: formData.standardWorkingDays || 22,
       isProratedBaseSalary: formData.isProratedBaseSalary,
-      isDailyTransport: formData.isDailyTransport,
+      transportMode: currentTransportMode,
+      rosterTransportRate: formData.rosterTransportRate || 0,
+      transportMultiplier: currentTransportMode === 'roster_cycle' ? 2 : undefined,
+      isDailyTransport: currentTransportMode === 'daily',
       dailyTransportRate: formData.dailyTransportRate || 0,
       fixedAllowance: formData.fixedAllowance || 0,
       transportAllowance: formData.transportAllowance || 0,
       otherAllowance: formData.otherAllowance || 0,
+      variableAllowances: periodVariableAllowances,
       overtimeHours: formData.overtimeHours || 0,
       overtimeRatePerHour: formData.overtimeRatePerHour || 0,
-      bonusOrThr: formData.bonusOrThr || 0,
+      bonusOrThr: 0,
       includeBpjsKesehatan: formData.includeBpjsKesehatan,
       includeBpjsKetenagakerjaan: formData.includeBpjsKetenagakerjaan,
       calculatePph21: formData.calculatePph21,
@@ -189,7 +278,7 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
       cooperativeFee: formData.cooperativeFee || 0,
       otherDeduction: formData.otherDeduction || 0,
     });
-  }, [formData]);
+  }, [formData, currentTransportMode, activePeriodMonth, activePeriodYear, periodVariableAllowances]);
 
   if (!isOpen) return null;
 
@@ -200,7 +289,13 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
       setActiveTab('income');
       return;
     }
-    onSave(formData);
+    onSave({
+      ...formData,
+      transportMode: currentTransportMode,
+      isDailyTransport: currentTransportMode === 'daily',
+      bonusOrThr: 0,
+      variableAllowances: formData.variableAllowances || [],
+    });
     onClose();
   };
 
@@ -503,7 +598,7 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Tunjangan Lainnya</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Tunjangan Lainnya (Rutin Bulanan)</label>
                   <div className="relative">
                     <span className="absolute left-2.5 top-2 text-xs font-mono text-slate-400">Rp</span>
                     <input
@@ -519,36 +614,65 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                 </div>
               </div>
 
-              {/* Tunjangan Transport / Makan (Daily vs Fixed) */}
+              {/* Tunjangan Transport / Makan (Siklus ON/OFF Cut-Off, Harian, atau Flat Bulanan) */}
               <div className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Tunjangan Uang Makan & Transportasi
+                      Tunjangan Transportasi
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      Pilih apakah dihitung berdasarkan absensi harian atau flat bulanan
+                      Sesuaikan metode hitung transport mengikuti kehadiran & tanggal tutup buku
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 bg-white dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <div className="flex flex-wrap items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
-                      onClick={() => setFormData({ ...formData, isDailyTransport: true })}
-                      className={`px-2.5 py-1 text-xs rounded font-medium transition-colors ${
-                        formData.isDailyTransport
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          transportMode: 'roster_cycle',
+                          isDailyTransport: false,
+                        })
+                      }
+                      className={`px-2.5 py-1 text-xs rounded font-medium transition-colors cursor-pointer ${
+                        currentTransportMode === 'roster_cycle'
                           ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Siklus ON/OFF (Cut-Off)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          transportMode: 'daily',
+                          isDailyTransport: true,
+                        })
+                      }
+                      className={`px-2.5 py-1 text-xs rounded font-medium transition-colors cursor-pointer ${
+                        currentTransportMode === 'daily'
+                          ? 'bg-indigo-600 text-white shadow-sm font-bold'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       Harian (Per Hadir)
                     </button>
                     <button
                       type="button"
-                      onClick={() => setFormData({ ...formData, isDailyTransport: false })}
-                      className={`px-2.5 py-1 text-xs rounded font-medium transition-colors ${
-                        !formData.isDailyTransport
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          transportMode: 'fixed',
+                          isDailyTransport: false,
+                        })
+                      }
+                      className={`px-2.5 py-1 text-xs rounded font-medium transition-colors cursor-pointer ${
+                        currentTransportMode === 'fixed'
                           ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       Flat Bulanan
@@ -556,8 +680,39 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                   </div>
                 </div>
 
-                {formData.isDailyTransport ? (
-                  <div className="flex items-center gap-3">
+                {currentTransportMode === 'roster_cycle' ? (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <div className="flex-1 relative">
+                        <span className="absolute left-3 top-2 text-xs font-mono text-slate-400">Rp</span>
+                        <input
+                          id="input-roster-transport-rate"
+                          type="number"
+                          min="0"
+                          step="10000"
+                          value={formData.rosterTransportRate || 0}
+                          onChange={(e) => {
+                            const val = Number(e.target.value) || 0;
+                            setFormData({
+                              ...formData,
+                              rosterTransportRate: val,
+                              transportAllowance: val,
+                            });
+                          }}
+                          className="w-full pl-9 pr-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          placeholder="Nominal transport per 1x ON atau OFF"
+                        />
+                      </div>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap font-mono">
+                        2× ON/OFF = <strong className="text-indigo-600 dark:text-indigo-400">{formatRupiah((formData.rosterTransportRate || 0) * 2)}</strong>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed bg-white/80 dark:bg-slate-800/60 p-2.5 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
+                      Menghitung otomatis setiap jadwal <strong>OFF (pulang)</strong> dan <strong>ON (berangkat)</strong> di dalam periode tanggal tutup buku. Contoh cut-off tgl 15 (16 Nov – 15 Des): jika 16 Nov OFF dan 14 Des ON, transport diterima <strong>2× nominal</strong>.
+                    </p>
+                  </div>
+                ) : currentTransportMode === 'daily' ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                     <div className="flex-1 relative">
                       <span className="absolute left-3 top-2 text-xs font-mono text-slate-400">Rp</span>
                       <input
@@ -571,7 +726,7 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                         placeholder="Tarif uang makan/transport per hari"
                       />
                     </div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap font-mono">
                       = {formatRupiah(formData.dailyTransportRate * formData.standardWorkingDays)} / bln (est. {formData.standardWorkingDays} hari)
                     </span>
                   </div>
@@ -588,6 +743,126 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                       className="w-full pl-9 pr-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                       placeholder="Nominal tunjangan transport flat sebulan"
                     />
+                  </div>
+                )}
+              </div>
+
+              {/* Tunjangan Tidak Tetap (THR, Bonus, Insentif, dll) */}
+              <div className="p-4 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400">
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                          Tunjangan Tidak Tetap (THR & Lainnya)
+                        </h4>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          Khusus {activePeriodLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Hanya ditambahkan untuk bulan <strong>{activePeriodLabel}</strong> saja — tidak otomatis masuk ke bulan lainnya.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                    Aktif ({activePeriodLabel}): {formatRupiah(simulationResult.computedVariableAllowances)}
+                  </div>
+                </div>
+
+                {/* Quick-add Presets */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleAddVariableAllowance('THR Keagamaan', 'thr', formData.baseSalary || 0)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> THR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddVariableAllowance('Bonus Kinerja', 'bonus', 0)}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> Bonus
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddVariableAllowance('Insentif Kehadiran / Proyek', 'incentive', 0)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> Insentif
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddVariableAllowance('Tunjangan Shift / Lokasi', 'meal_shift', 0)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> Tunj. Shift/Lokasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddVariableAllowance('Tunjangan Lainnya', 'other', 0)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> Lainnya
+                  </button>
+                </div>
+
+                {/* Items List (Filtered strictly for activePeriodKey) */}
+                {periodVariableAllowances.length === 0 ? (
+                  <div className="p-3 rounded-lg border border-dashed border-slate-200 dark:border-slate-700 text-center text-[11px] text-slate-400">
+                    Belum ada tunjangan tidak tetap untuk <strong>{activePeriodLabel}</strong>. Klik tombol <strong>+ THR</strong> atau kategori lain di atas untuk menambahkan.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {periodVariableAllowances.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl border transition-colors ${
+                          item.isActive
+                            ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                            : 'bg-slate-50/40 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800 opacity-60'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={item.isActive}
+                          onChange={(e) => handleUpdateVariableAllowance(item.id, { isActive: e.target.checked })}
+                          title={item.isActive ? 'Aktif dihitung bulan ini' : 'Nonaktif (tidak dihitung bulan ini)'}
+                          className="w-4 h-4 text-emerald-600 rounded border-slate-300 shrink-0 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={item.name}
+                          onChange={(e) => handleUpdateVariableAllowance(item.id, { name: e.target.value })}
+                          placeholder="Nama tunjangan (misal: THR)"
+                          className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                        />
+                        <div className="relative w-36 shrink-0">
+                          <span className="absolute left-2.5 top-1.5 text-[11px] font-mono text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="50000"
+                            value={item.amount}
+                            onChange={(e) => handleUpdateVariableAllowance(item.id, { amount: Number(e.target.value) || 0 })}
+                            className="w-full pl-8 pr-2 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveVariableAllowance(item.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
+                          title="Hapus tunjangan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -677,13 +952,13 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                 </div>
               </div>
 
-              {/* Lembur & Bonus Project Card */}
+              {/* Lembur Card */}
               <div className="p-4 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                   <Clock className="w-4 h-4 text-amber-600" />
-                  Pengaturan Lembur & Bonus Tambahan
+                  Pengaturan Lembur
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Jam Lembur Default</label>
                     <input
@@ -709,20 +984,10 @@ export const CompanySalaryModal: React.FC<CompanySalaryModalProps> = ({
                       className="w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                     />
                   </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Bonus / THR / Insentif</label>
-                    <input
-                      id="input-bonus-thr"
-                      type="number"
-                      min="0"
-                      step="50000"
-                      value={formData.bonusOrThr}
-                      onChange={(e) => setFormData({ ...formData, bonusOrThr: Number(e.target.value) || 0 })}
-                      className="w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                    />
-                  </div>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  THR, Bonus, Insentif, dan tunjangan tidak tetap lainnya sekarang diatur langsung pada <strong>Tab 1 (Tunjangan Tidak Tetap)</strong>.
+                </p>
               </div>
 
               {/* Potongan Kasbon & Pinjaman */}

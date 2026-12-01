@@ -7,6 +7,7 @@ import {
   PtkpStatus,
   EmploymentType,
   BadgeColor,
+  VariableAllowanceItem,
 } from '../types/salary';
 import { Account } from '../types/finance';
 import { calculateSalary, PTKP_RATES } from '../utils/salaryCalculator';
@@ -14,8 +15,12 @@ import {
   DEFAULT_COMPANIES,
   DEFAULT_COMPANY_A_PROFILE,
   DEFAULT_COMPANY_B_PROFILE,
+  formatPeriodKey,
   getCutOffDateRange,
   calculateCompanyScheduleAttendance,
+  getEffectiveTransportMode,
+  getVariableAllowancesForPeriod,
+  replaceVariableAllowancesForPeriod,
   BADGE_COLOR_MAP,
 } from '../utils/scheduleHelper';
 import { formatRupiah } from '../utils/formatters';
@@ -63,6 +68,7 @@ import {
   Calculator,
   Cloud,
   Check,
+  Gift,
 } from 'lucide-react';
 
 interface SalaryCalculatorProps {
@@ -220,6 +226,10 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
         leaveDaysCount: attendance.leaveDays,
         offDaysCount: attendance.offDays,
         isProratedBaseSalary: comp.isProratedBaseSalary,
+        transportMode: getEffectiveTransportMode(comp),
+        rosterTransportRate: comp.rosterTransportRate,
+        transportMultiplier: attendance.transportEventCount,
+        transportEvents: attendance.transportEvents,
         isDailyTransport: comp.isDailyTransport,
         dailyTransportRate: comp.dailyTransportRate || 0,
         cutOffStartDate: cutOff.startDate,
@@ -228,9 +238,10 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
         fixedAllowance: comp.fixedAllowance || 0,
         transportAllowance: comp.transportAllowance || 0,
         otherAllowance: comp.otherAllowance || 0,
+        variableAllowances: getVariableAllowancesForPeriod(comp, periodYear, periodMonth),
         overtimeHours: attendance.overtimeHours || comp.overtimeHours || 0,
         overtimeRatePerHour: comp.overtimeRatePerHour || 0,
-        bonusOrThr: comp.bonusOrThr || 0,
+        bonusOrThr: 0,
         includeBpjsKesehatan: comp.includeBpjsKesehatan,
         includeBpjsKetenagakerjaan: comp.includeBpjsKetenagakerjaan,
         calculatePph21: comp.calculatePph21,
@@ -265,6 +276,7 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
     let totalBpjs = 0;
     let totalDaysWorked = 0;
     let totalAllowances = 0;
+    let totalVariableAllowances = 0;
     let totalOvertimePay = 0;
     let totalDeductions = 0;
 
@@ -278,6 +290,7 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
       totalBpjs += item.result.bpjs.totalEmployeeBpjs;
       totalDaysWorked += item.attendance.actualWorkingDays;
       totalAllowances += item.result.totalAllowances;
+      totalVariableAllowances += item.result.computedVariableAllowances;
       totalOvertimePay += item.result.overtimePay;
       totalDeductions += item.result.totalEmployeeDeductions;
     });
@@ -292,6 +305,7 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
       totalBpjs,
       totalDaysWorked,
       totalAllowances,
+      totalVariableAllowances,
       totalOvertimePay,
       totalDeductions,
     };
@@ -420,22 +434,16 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
 
   const handleUpdateCompanyProfile = async (companyId: string, updated: Partial<CompanySalaryProfile>) => {
     setSavedIncomeStatus({});
-    let targetCompany: CompanySalaryProfile | undefined;
+    const existing = companies.find((c) => c.id === companyId);
+    if (!existing) return;
+    const targetCompany: CompanySalaryProfile = { ...existing, ...updated };
     setCompanies((prev) =>
-      prev.map((c) => {
-        if (c.id === companyId) {
-          targetCompany = { ...c, ...updated };
-          return targetCompany;
-        }
-        return c;
-      })
+      prev.map((c) => (c.id === companyId ? targetCompany : c))
     );
-    if (targetCompany) {
-      try {
-        await saveSalaryCompanyToFirestore(targetCompany);
-      } catch (err) {
-        console.error('Failed to update company in Firestore:', err);
-      }
+    try {
+      await saveSalaryCompanyToFirestore(targetCompany);
+    } catch (err) {
+      console.error('Failed to update company in Firestore:', err);
     }
   };
 
@@ -871,9 +879,11 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                     {/* Quick breakdown preview */}
                     <div className="grid grid-cols-3 gap-2 text-center text-xs">
                       <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/80">
-                        <span className="text-[10px] text-slate-400 block">Tunjangan</span>
+                        <span className="text-[10px] text-slate-400 block">
+                          {result.computedVariableAllowances > 0 ? 'Tunj. & THR' : 'Tunjangan'}
+                        </span>
                         <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-                          {formatRupiah(result.totalAllowances)}
+                          {formatRupiah(result.totalAllowances + result.computedVariableAllowances)}
                         </span>
                       </div>
                       <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/80">
@@ -1039,11 +1049,30 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                       {formatRupiah(profile.fixedAllowance || 0)}
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                    <span className="text-slate-600 dark:text-slate-400">
-                      Tunjangan Uang Makan & Transport {profile.isDailyTransport ? `(Harian ${attendance.actualWorkingDays} × ${formatRupiah(profile.dailyTransportRate || 0)})` : '(Flat)'}
-                    </span>
-                    <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                  <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 gap-2">
+                    <div className="min-w-0">
+                      <span className="text-slate-600 dark:text-slate-400 block">
+                        Tunjangan Transport{' '}
+                        {getEffectiveTransportMode(profile) === 'roster_cycle'
+                          ? `(Siklus ON/OFF Cut-Off: ${result.transportMultiplier}× ${formatRupiah(result.transportUnitRate)})`
+                          : getEffectiveTransportMode(profile) === 'daily'
+                          ? `(Harian ${attendance.actualWorkingDays} × ${formatRupiah(result.transportUnitRate)})`
+                          : '(Flat Bulanan)'}
+                      </span>
+                      {getEffectiveTransportMode(profile) === 'roster_cycle' && result.transportEvents.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {result.transportEvents.map((evt) => (
+                            <span
+                              key={`${evt.date}-${evt.type}`}
+                              className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono font-semibold"
+                            >
+                              {evt.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span className="font-mono font-semibold text-slate-900 dark:text-white shrink-0">
                       {formatRupiah(result.computedTransportAllowance)}
                     </span>
                   </div>
@@ -1059,12 +1088,24 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                       {formatRupiah(result.overtimePay)}
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                    <span className="text-slate-600 dark:text-slate-400">Bonus / THR / Insentif</span>
-                    <span className="font-mono font-semibold text-emerald-600">
-                      {formatRupiah(profile.bonusOrThr || 0)}
-                    </span>
-                  </div>
+                  {result.activeVariableAllowances.length > 0 ? (
+                    result.activeVariableAllowances.map((item) => (
+                      <div key={item.id} className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                        <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                          <Gift className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>{item.name}</span>
+                        </span>
+                        <span className="font-mono font-semibold text-emerald-600">
+                          {formatRupiah(item.amount)}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-600 dark:text-slate-400">Tunjangan Tidak Tetap (THR & Lainnya)</span>
+                      <span className="font-mono font-semibold text-slate-400">Rp 0</span>
+                    </div>
+                  )}
                   <div className="flex justify-between py-2 font-bold text-slate-900 dark:text-white">
                     <span>Total Penghasilan Bruto (Kotor):</span>
                     <span className="font-mono text-emerald-600 text-sm">
@@ -1072,6 +1113,171 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                     </span>
                   </div>
                 </div>
+              </div>
+
+              {/* Quick Inline Manager: Tunjangan Tidak Tetap (THR, Bonus, Insentif, dll) */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                        <Gift className="w-4 h-4 text-emerald-600" />
+                        Tunjangan Tidak Tetap (THR & Lainnya)
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        Khusus {periodLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Hanya berlaku untuk bulan <strong>{periodLabel}</strong> saja — tidak akan bertambah di bulan lainnya.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { label: '+ THR', name: 'THR Keagamaan', category: 'thr', defaultAmount: profile.baseSalary || 0 },
+                        { label: '+ Bonus', name: 'Bonus Kinerja', category: 'bonus', defaultAmount: 0 },
+                        { label: '+ Insentif', name: 'Insentif', category: 'incentive', defaultAmount: 0 },
+                        { label: '+ Lainnya', name: 'Tunjangan Lainnya', category: 'other', defaultAmount: 0 },
+                      ] as Array<{ label: string; name: string; category: VariableAllowanceItem['category']; defaultAmount: number }>
+                    ).map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          const currentPeriodList = getVariableAllowancesForPeriod(profile, periodYear, periodMonth);
+                          const nextItem: VariableAllowanceItem = {
+                            id: `var_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+                            name: preset.name,
+                            amount: preset.defaultAmount,
+                            category: preset.category,
+                            isActive: true,
+                            periodKey: formatPeriodKey(periodYear, periodMonth),
+                          };
+                          const mergedAll = replaceVariableAllowancesForPeriod(
+                            profile,
+                            periodYear,
+                            periodMonth,
+                            [...currentPeriodList, nextItem]
+                          );
+                          handleUpdateCompanyProfile(profile.id, {
+                            variableAllowances: mergedAll,
+                            bonusOrThr: 0,
+                          });
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(() => {
+                  const list: VariableAllowanceItem[] = getVariableAllowancesForPeriod(
+                    profile,
+                    periodYear,
+                    periodMonth
+                  );
+
+                  if (list.length === 0) {
+                    return (
+                      <div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-[11px] text-slate-400">
+                        Belum ada tunjangan tidak tetap khusus bulan <strong>{periodLabel}</strong>. Klik <strong>+ THR</strong> atau tombol lain di atas untuk menambahkannya.
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2">
+                      {list.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl border ${
+                            item.isActive
+                              ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                              : 'bg-slate-50/40 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800 opacity-60'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={item.isActive}
+                            onChange={(e) => {
+                              const nextPeriodList = list.map((v) =>
+                                v.id === item.id ? { ...v, isActive: e.target.checked } : v
+                              );
+                              const mergedAll = replaceVariableAllowancesForPeriod(
+                                profile,
+                                periodYear,
+                                periodMonth,
+                                nextPeriodList
+                              );
+                              handleUpdateCompanyProfile(profile.id, { variableAllowances: mergedAll, bonusOrThr: 0 });
+                            }}
+                            title={item.isActive ? `Aktif dihitung di ${periodLabel}` : 'Nonaktif'}
+                            className="w-4 h-4 text-emerald-600 rounded border-slate-300 shrink-0 cursor-pointer"
+                          />
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) => {
+                              const nextPeriodList = list.map((v) =>
+                                v.id === item.id ? { ...v, name: e.target.value } : v
+                              );
+                              const mergedAll = replaceVariableAllowancesForPeriod(
+                                profile,
+                                periodYear,
+                                periodMonth,
+                                nextPeriodList
+                              );
+                              handleUpdateCompanyProfile(profile.id, { variableAllowances: mergedAll, bonusOrThr: 0 });
+                            }}
+                            className="flex-1 min-w-[130px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                          <div className="relative w-36 shrink-0">
+                            <span className="absolute left-2.5 top-1.5 text-[11px] font-mono text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="50000"
+                              value={item.amount}
+                              onChange={(e) => {
+                                const nextPeriodList = list.map((v) =>
+                                  v.id === item.id ? { ...v, amount: Number(e.target.value) || 0 } : v
+                                );
+                                const mergedAll = replaceVariableAllowancesForPeriod(
+                                  profile,
+                                  periodYear,
+                                  periodMonth,
+                                  nextPeriodList
+                                );
+                                handleUpdateCompanyProfile(profile.id, { variableAllowances: mergedAll, bonusOrThr: 0 });
+                              }}
+                              className="w-full pl-8 pr-2 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextPeriodList = list.filter((v) => v.id !== item.id);
+                              const mergedAll = replaceVariableAllowancesForPeriod(
+                                profile,
+                                periodYear,
+                                periodMonth,
+                                nextPeriodList
+                              );
+                              handleUpdateCompanyProfile(profile.id, { variableAllowances: mergedAll, bonusOrThr: 0 });
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                            title="Hapus"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1413,8 +1619,21 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                           </div>
                           {result.totalAllowances > 0 && (
                             <div className="flex justify-between">
-                              <span className="text-slate-600 dark:text-slate-400">Tunjangan & Transport</span>
+                              <span className="text-slate-600 dark:text-slate-400">
+                                Tunjangan & Transport
+                                {getEffectiveTransportMode(profile) === 'roster_cycle' && result.transportMultiplier > 0
+                                  ? ` (${result.transportMultiplier}×)`
+                                  : ''}
+                              </span>
                               <span className="font-mono">{formatRupiah(result.totalAllowances)}</span>
+                            </div>
+                          )}
+                          {result.computedVariableAllowances > 0 && (
+                            <div className="flex justify-between">
+                              <span className="text-slate-600 dark:text-slate-400">
+                                Tunj. Tidak Tetap ({result.activeVariableAllowances.map((v) => v.name).join(', ')})
+                              </span>
+                              <span className="font-mono text-emerald-600">{formatRupiah(result.computedVariableAllowances)}</span>
                             </div>
                           )}
                           {result.overtimePay > 0 && (
@@ -1495,7 +1714,14 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                         <span className="font-mono">{formatRupiah(profile.fixedAllowance || 0)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Tunjangan Uang Transport & Makan</span>
+                        <span>
+                          Tunjangan Transport{' '}
+                          {getEffectiveTransportMode(profile) === 'roster_cycle'
+                            ? `(${result.transportMultiplier}× @ ${formatRupiah(result.transportUnitRate)}${result.transportEvents.length > 0 ? `: ${result.transportEvents.map((e) => e.label).join(', ')}` : ''})`
+                            : getEffectiveTransportMode(profile) === 'daily'
+                            ? `(${attendance.actualWorkingDays} Hari @ ${formatRupiah(result.transportUnitRate)})`
+                            : '(Flat)'}
+                        </span>
                         <span className="font-mono">{formatRupiah(result.computedTransportAllowance)}</span>
                       </div>
                       {result.overtimePay > 0 && (
@@ -1504,12 +1730,12 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
                           <span className="font-mono text-amber-600">{formatRupiah(result.overtimePay)}</span>
                         </div>
                       )}
-                      {(profile.bonusOrThr || 0) > 0 && (
-                        <div className="flex justify-between">
-                          <span>Bonus / THR / Insentif</span>
-                          <span className="font-mono text-emerald-600">{formatRupiah(profile.bonusOrThr || 0)}</span>
+                      {result.activeVariableAllowances.map((item) => (
+                        <div key={item.id} className="flex justify-between">
+                          <span>Tunjangan Tidak Tetap: {item.name}</span>
+                          <span className="font-mono text-emerald-600">{formatRupiah(item.amount)}</span>
                         </div>
-                      )}
+                      ))}
                       <div className="flex justify-between font-bold pt-1 border-t">
                         <span>Total Penghasilan Bruto:</span>
                         <span className="font-mono text-emerald-600">{formatRupiah(result.grossSalary)}</span>
@@ -1603,6 +1829,8 @@ export const SalaryCalculator: React.FC<SalaryCalculatorProps> = ({
         onDelete={handleDeleteCompany}
         onDuplicate={handleDuplicateCompany}
         canDelete={companies.length > 1}
+        periodYear={periodYear}
+        periodMonth={periodMonth}
       />
 
       {/* IN-APP CONFIRMATION MODAL: HAPUS PERUSAHAAN */}

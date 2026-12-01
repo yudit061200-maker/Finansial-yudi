@@ -3,6 +3,9 @@ import {
   WorkStatus,
   CompanySalaryProfile,
   DayCompanyAssignment,
+  TransportCalculationMode,
+  TransportCycleEvent,
+  VariableAllowanceItem,
 } from '../types/salary';
 
 /**
@@ -191,8 +194,136 @@ export function generateMonthScheduleDays(
   return scheduleDays;
 }
 
+const MONTH_NAMES_SHORT = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+];
+
+export function isWorkAttendanceStatus(status?: WorkStatus): boolean {
+  return status === 'work' || status === 'overtime' || status === 'half_day';
+}
+
+export function getPreviousDateStr(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const prev = new Date(y, m - 1, d - 1);
+  return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}-${String(prev.getDate()).padStart(2, '0')}`;
+}
+
+export function formatShortDateLabel(dateStr: string): string {
+  const [, m, d] = dateStr.split('-').map(Number);
+  return `${d} ${MONTH_NAMES_SHORT[(m || 1) - 1] || ''}`;
+}
+
+export function getEffectiveTransportMode(company: CompanySalaryProfile): TransportCalculationMode {
+  if (company.transportMode) return company.transportMode;
+  return 'roster_cycle';
+}
+
+export function getEffectiveTransportUnitRate(company: CompanySalaryProfile): number {
+  const mode = getEffectiveTransportMode(company);
+  if (mode === 'roster_cycle') {
+    if (typeof company.rosterTransportRate === 'number' && company.rosterTransportRate > 0) {
+      return company.rosterTransportRate;
+    }
+    if (company.transportAllowance > 0) return company.transportAllowance;
+    return company.dailyTransportRate || 0;
+  }
+  if (mode === 'daily') {
+    return company.dailyTransportRate || 0;
+  }
+  return company.transportAllowance || 0;
+}
+
+export function formatPeriodKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+export function getCurrentPeriodKey(): string {
+  const now = new Date();
+  return formatPeriodKey(now.getFullYear(), now.getMonth() + 1);
+}
+
 /**
- * Menghitung Total Kehadiran, Hari Masuk, dan Lembur per Perusahaan pada Range Cut-off
+ * Mengambil seluruh daftar tunjangan tidak tetap milik perusahaan
+ * dengan menormalisasi item lama yang belum memiliki periodKey ke bulan berjalan saat ini.
+ */
+export function getNormalizedVariableAllowances(company: CompanySalaryProfile): VariableAllowanceItem[] {
+  const fallbackKey = getCurrentPeriodKey();
+  if (Array.isArray(company.variableAllowances)) {
+    return company.variableAllowances.map((item) => ({
+      ...item,
+      periodKey: item.periodKey || fallbackKey,
+    }));
+  }
+  if ((company.bonusOrThr || 0) > 0) {
+    return [
+      {
+        id: 'legacy-bonus-thr',
+        name: 'Bonus / THR / Insentif',
+        amount: company.bonusOrThr,
+        category: 'thr',
+        isActive: true,
+        periodKey: fallbackKey,
+      },
+    ];
+  }
+  return [];
+}
+
+/**
+ * Mengambil daftar tunjangan tidak tetap KHUSUS untuk satu periode bulan (YYYY-MM).
+ */
+export function getVariableAllowancesForPeriod(
+  company: CompanySalaryProfile,
+  periodYear: number,
+  periodMonth: number
+): VariableAllowanceItem[] {
+  const targetKey = formatPeriodKey(periodYear, periodMonth);
+  return getNormalizedVariableAllowances(company).filter((item) => item.periodKey === targetKey);
+}
+
+/**
+ * Menggabungkan perubahan tunjangan tidak tetap pada satu periode bulan
+ * tanpa mengubah atau menghapus tunjangan tidak tetap di bulan-bulan lain.
+ */
+export function replaceVariableAllowancesForPeriod(
+  company: CompanySalaryProfile,
+  periodYear: number,
+  periodMonth: number,
+  nextPeriodItems: VariableAllowanceItem[]
+): VariableAllowanceItem[] {
+  const targetKey = formatPeriodKey(periodYear, periodMonth);
+  const otherPeriodItems = getNormalizedVariableAllowances(company).filter(
+    (item) => item.periodKey !== targetKey
+  );
+  const stampedItems = nextPeriodItems.map((item) => ({
+    ...item,
+    periodKey: targetKey,
+  }));
+  return [...otherPeriodItems, ...stampedItems];
+}
+
+export function getActiveVariableAllowances(
+  company: CompanySalaryProfile,
+  periodYear?: number,
+  periodMonth?: number
+): VariableAllowanceItem[] {
+  const now = new Date();
+  const targetYear = periodYear ?? now.getFullYear();
+  const targetMonth = periodMonth ?? now.getMonth() + 1;
+  return getVariableAllowancesForPeriod(company, targetYear, targetMonth).filter(
+    (item) => item.isActive && (item.amount || 0) > 0
+  );
+}
+
+/**
+ * Menghitung Total Kehadiran, Hari Masuk, Lembur, dan Kejadian Transport (Siklus ON/OFF)
+ * per Perusahaan pada Rentang Tanggal Tutup Buku (Cut-Off).
+ *
+ * Contoh Cut-Off Tgl 15 (16 Nov – 15 Des):
+ * - 15 Nov = Kerja, 16 Nov = Libur (OFF) -> +1x Transport (OFF 16 Nov)
+ * - 13 Des = Libur, 14 Des = Kerja (ON)  -> +1x Transport (ON 14 Des)
+ * => Total transportEvents.length = 2 (diterima 2x nominal transport).
  */
 export function calculateCompanyScheduleAttendance(
   companyId: string,
@@ -207,22 +338,70 @@ export function calculateCompanyScheduleAttendance(
   leaveDays: number;
   sickDays: number;
   overtimeHours: number;
+  transportEvents: TransportCycleEvent[];
+  transportEventCount: number;
 } {
   let fullWorkDays = 0;
   let offDays = 0;
   let overtimeHours = 0;
+  const transportEvents: TransportCycleEvent[] = [];
+
+  // Tentukan status hari tepat sebelum rentang cut-off untuk mendeteksi transisi di hari pertama periode (misal 15 Nov -> 16 Nov)
+  let prevIsWork = false;
+  if (dateList.length > 0) {
+    const prevDateStr = getPreviousDateStr(dateList[0]);
+    const prevDay = getOrConstructDaySchedule(prevDateStr, scheduleDaysMap, companies);
+    const prevAssignment = prevDay.assignments?.[companyId];
+    prevIsWork = isWorkAttendanceStatus(prevAssignment?.status);
+  }
 
   for (const dateStr of dateList) {
     const day = getOrConstructDaySchedule(dateStr, scheduleDaysMap, companies);
-    const assignment = day.assignments?.[companyId] || { status: 'off', overtimeHours: 0 };
+    const assignment = day.assignments?.[companyId] || { status: 'off' as WorkStatus, overtimeHours: 0 };
     overtimeHours += assignment.overtimeHours || 0;
 
-    // Sistem absensi: Kerja atau Libur
-    if (assignment.status === 'work' || assignment.status === 'overtime' || assignment.status === 'half_day') {
+    const currIsWork = isWorkAttendanceStatus(assignment.status);
+    if (currIsWork) {
       fullWorkDays++;
     } else {
       offDays++;
     }
+
+    // Evaluasi kejadian transport (ON / OFF) pada tanggal ini
+    const shortDate = formatShortDateLabel(dateStr);
+    const override = assignment.transportEvent || 'auto';
+
+    if (override === 'on') {
+      transportEvents.push({
+        date: dateStr,
+        type: 'on',
+        label: `ON ${shortDate}`,
+        isManual: true,
+      });
+    } else if (override === 'off') {
+      transportEvents.push({
+        date: dateStr,
+        type: 'off',
+        label: `OFF ${shortDate}`,
+        isManual: true,
+      });
+    } else if (override === 'auto') {
+      if (prevIsWork && !currIsWork) {
+        transportEvents.push({
+          date: dateStr,
+          type: 'off',
+          label: `OFF ${shortDate}`,
+        });
+      } else if (!prevIsWork && currIsWork) {
+        transportEvents.push({
+          date: dateStr,
+          type: 'on',
+          label: `ON ${shortDate}`,
+        });
+      }
+    }
+
+    prevIsWork = currIsWork;
   }
 
   const actualWorkingDays = fullWorkDays;
@@ -235,6 +414,8 @@ export function calculateCompanyScheduleAttendance(
     leaveDays: 0,
     sickDays: 0,
     overtimeHours,
+    transportEvents,
+    transportEventCount: transportEvents.length,
   };
 }
 
@@ -254,11 +435,14 @@ export const DEFAULT_COMPANY_A_PROFILE: CompanySalaryProfile = {
   dailyRate: 150000, // Daily Rate Upah Harian per Kehadiran
   standardWorkingDays: 22,
   isProratedBaseSalary: false,
-  isDailyTransport: true,
+  transportMode: 'roster_cycle',
+  rosterTransportRate: 500000,
+  isDailyTransport: false,
   dailyTransportRate: 50000, // Uang transport/makan per hari hadir
   fixedAllowance: 2000000, // Tunjangan Tetap / Jabatan
-  transportAllowance: 0,
+  transportAllowance: 500000,
   otherAllowance: 500000,
+  variableAllowances: [],
   overtimeHours: 0,
   overtimeRatePerHour: 0, // 0 = otomatis 1/173
   bonusOrThr: 0,
@@ -289,11 +473,14 @@ export const DEFAULT_COMPANY_B_PROFILE: CompanySalaryProfile = {
   dailyRate: 350000, // Rp 350.000 / hari masuk kerja
   standardWorkingDays: 8, // Target 8 hari sebulan
   isProratedBaseSalary: false,
+  transportMode: 'daily',
+  rosterTransportRate: 0,
   isDailyTransport: true,
   dailyTransportRate: 35000,
   fixedAllowance: 0,
   transportAllowance: 0,
   otherAllowance: 0,
+  variableAllowances: [],
   overtimeHours: 0,
   overtimeRatePerHour: 60000,
   bonusOrThr: 0,

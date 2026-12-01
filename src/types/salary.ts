@@ -23,11 +23,32 @@ export interface CompanyCutOffConfig {
   isEndOfWeekOrMonth?: boolean;
 }
 
+export type TransportCalculationMode = 'roster_cycle' | 'daily' | 'fixed';
+
+export type TransportEventOverride = 'auto' | 'on' | 'off' | 'none';
+
+export interface TransportCycleEvent {
+  date: string; // YYYY-MM-DD
+  type: 'on' | 'off';
+  label: string; // e.g., 'OFF 16 Nov' or 'ON 14 Des'
+  isManual?: boolean;
+}
+
+export interface VariableAllowanceItem {
+  id: string;
+  name: string; // e.g., 'THR', 'Bonus Kinerja', 'Insentif Kehadiran'
+  amount: number;
+  category: 'thr' | 'bonus' | 'incentive' | 'meal_shift' | 'other';
+  isActive: boolean;
+  periodKey?: string; // 'YYYY-MM' -> khusus berlaku pada periode bulan tersebut saja
+}
+
 export interface DayCompanyAssignment {
   status: WorkStatus;
   shiftName?: string; // 'Pagi' | 'Siang' | 'Malam' | 'Full' | 'Fleksibel'
   overtimeHours?: number;
   notes?: string;
+  transportEvent?: TransportEventOverride;
 }
 
 export interface WorkScheduleDay {
@@ -57,16 +78,19 @@ export interface CompanySalaryProfile {
   isProratedBaseSalary?: boolean; // Opsi jika gaji pokok diprorata berdasarkan rasio hari masuk
 
   // Tunjangan
-  isDailyTransport: boolean; // Tunjangan transport dihitung per hari hadir
+  transportMode?: TransportCalculationMode; // 'roster_cycle' (ON/OFF per cut-off) | 'daily' (per hari hadir) | 'fixed' (flat bulanan)
+  rosterTransportRate?: number; // Nominal transport per kejadian ON/OFF (berangkat/pulang)
+  isDailyTransport: boolean; // Legacy flag (masih didukung)
   dailyTransportRate: number; // Nominal transport per hari hadir
   fixedAllowance: number; // Tunjangan Tetap (Jabatan, Keahlian, dll)
-  transportAllowance: number; // Tunjangan Transport / Makan (Flat Bulanan jika isDailyTransport false)
+  transportAllowance: number; // Tunjangan Transport / Makan (Flat Bulanan)
   otherAllowance: number; // Tunjangan Lainnya
+  variableAllowances?: VariableAllowanceItem[]; // Tunjangan Tidak Tetap (THR, Bonus, Insentif, dll)
 
   // Lembur & Bonus
   overtimeHours: number; // Jam Lembur sebulan (default atau dari jadwal)
   overtimeRatePerHour: number; // Tarif lembur per jam (0 = hitung otomatis 1/173)
-  bonusOrThr: number; // Bonus Project / THR / Insentif
+  bonusOrThr: number; // Legacy Bonus Project / THR / Insentif (fallback jika variableAllowances kosong)
 
   // BPJS & Pajak PPh 21
   includeBpjsKesehatan: boolean;
@@ -108,6 +132,10 @@ export interface SalaryInput {
   leaveDaysCount?: number;
   offDaysCount?: number;
   isProratedBaseSalary?: boolean;
+  transportMode?: TransportCalculationMode;
+  rosterTransportRate?: number;
+  transportMultiplier?: number; // Jumlah kali transport diterima dalam periode cut-off (misal 2x untuk 16 Nov OFF & 14 Des ON)
+  transportEvents?: TransportCycleEvent[];
   isDailyTransport?: boolean;
   dailyTransportRate?: number;
 
@@ -120,6 +148,7 @@ export interface SalaryInput {
   fixedAllowance: number;
   transportAllowance: number;
   otherAllowance: number;
+  variableAllowances?: VariableAllowanceItem[];
   overtimeHours: number;
   overtimeRatePerHour: number;
   bonusOrThr: number;
@@ -178,11 +207,16 @@ export interface SalaryCalculationResult {
   computedDailyPay: number; // Upah Harian = dailyRate * actualWorkingDays
   totalBasicIncome: number; // Gaji Pokok + Upah Harian (computedBaseSalary + computedDailyPay)
 
-  computedTransportAllowance: number; // Tunjangan transport aktual (bisa fix atau dailyTransportRate * actualWorkingDays)
+  computedTransportAllowance: number; // Tunjangan transport aktual (ON/OFF cut-off, harian, atau flat)
+  transportMultiplier: number; // Pengali transport (misal 2x untuk OFF 16 Nov + ON 14 Des)
+  transportUnitRate: number; // Nominal satuan transport
+  transportEvents: TransportCycleEvent[]; // Rincian tanggal kejadian transport
+  computedVariableAllowances: number; // Total tunjangan tidak tetap aktif (THR, bonus, insentif, dll)
+  activeVariableAllowances: VariableAllowanceItem[]; // Daftar item tunjangan tidak tetap aktif
   effectiveDailyRate: number; // Nilai tarif harian
   actualWorkingDays: number; // Jumlah hari masuk
   standardWorkingDays: number; // Jumlah hari kerja standar
-  grossSalary: number; // Total Penghasilan Bruto (Gaji Pokok + Daily Pay + Tunjangan + Lembur + Bonus)
+  grossSalary: number; // Total Penghasilan Bruto (Gaji Pokok + Daily Pay + Tunjangan + Lembur + Tunjangan Tidak Tetap)
   totalAllowances: number;
   overtimePay: number;
   

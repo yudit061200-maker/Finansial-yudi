@@ -356,12 +356,33 @@ export function calculateSalary(input: SalaryInput): SalaryCalculationResult {
   // Total Komponen Penghasilan Pokok (Gaji Pokok + Upah Harian)
   const totalBasicIncome = computedBaseSalary + computedDailyPay;
 
-  // 2. Hitung Tunjangan Transport / Makan (Apakah Berbasis Harian atau Flat Tetap)
+  // 2. Hitung Tunjangan Transport / Makan (Siklus ON/OFF Cut-Off, Harian, atau Flat Bulanan)
+  const effectiveTransportMode = input.transportMode ?? (input.isDailyTransport ? 'daily' : 'roster_cycle');
+  const transportEvents = input.transportEvents || [];
+  let transportMultiplier = 0;
+  let transportUnitRate = 0;
   let computedTransportAllowance = 0;
-  if (input.isDailyTransport) {
-    computedTransportAllowance = Math.round((input.dailyTransportRate || 0) * actualWorkingDays);
+
+  if (effectiveTransportMode === 'roster_cycle') {
+    transportUnitRate =
+      (input.rosterTransportRate && input.rosterTransportRate > 0)
+        ? input.rosterTransportRate
+        : (input.transportAllowance && input.transportAllowance > 0)
+        ? input.transportAllowance
+        : (input.dailyTransportRate || 0);
+    transportMultiplier =
+      typeof input.transportMultiplier === 'number'
+        ? input.transportMultiplier
+        : transportEvents.length;
+    computedTransportAllowance = Math.round(transportUnitRate * transportMultiplier);
+  } else if (effectiveTransportMode === 'daily') {
+    transportUnitRate = input.dailyTransportRate || 0;
+    transportMultiplier = actualWorkingDays;
+    computedTransportAllowance = Math.round(transportUnitRate * actualWorkingDays);
   } else {
-    computedTransportAllowance = input.transportAllowance || 0;
+    transportUnitRate = input.transportAllowance || 0;
+    transportMultiplier = transportUnitRate > 0 ? 1 : 0;
+    computedTransportAllowance = transportUnitRate;
   }
 
   // 3. Hitung Lembur (Overtime Pay)
@@ -373,20 +394,50 @@ export function calculateSalary(input: SalaryInput): SalaryCalculationResult {
   }
   const overtimePay = Math.round((input.overtimeHours || 0) * hourlyRate);
 
-  // 4. Total Tunjangan
+  // 4. Tunjangan Tidak Tetap (THR, Bonus, Insentif, dll) — khusus periode bulan berjalan saja
+  const targetPeriodKey = `${input.periodYear}-${String(input.periodMonth).padStart(2, '0')}`;
+  const nowDate = new Date();
+  const fallbackPeriodKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
+
+  const activeVariableAllowances = Array.isArray(input.variableAllowances)
+    ? input.variableAllowances.filter(
+        (item) =>
+          item.isActive &&
+          (item.amount || 0) > 0 &&
+          (item.periodKey || fallbackPeriodKey) === targetPeriodKey
+      )
+    : (input.bonusOrThr || 0) > 0 && targetPeriodKey === fallbackPeriodKey
+    ? [
+        {
+          id: 'legacy-bonus-thr',
+          name: 'Bonus / THR / Insentif',
+          amount: input.bonusOrThr,
+          category: 'thr' as const,
+          isActive: true,
+          periodKey: fallbackPeriodKey,
+        },
+      ]
+    : [];
+
+  const computedVariableAllowances = activeVariableAllowances.reduce(
+    (sum, item) => sum + (item.amount || 0),
+    0
+  );
+
+  // 5. Total Tunjangan (Tetap + Transport + Lainnya + Tunjangan Tidak Tetap)
   const totalAllowances =
     (input.fixedAllowance || 0) +
     computedTransportAllowance +
     (input.otherAllowance || 0);
 
-  // 5. Penghasilan Bruto (Gross Income)
+  // 6. Penghasilan Bruto (Gross Income)
   const grossSalary =
     totalBasicIncome +
     totalAllowances +
     overtimePay +
-    (input.bonusOrThr || 0);
+    computedVariableAllowances;
 
-  // 6. Perhitungan BPJS (Dihitung dari Komponen Pokok + Tunjangan Tetap)
+  // 7. Perhitungan BPJS (Dihitung dari Komponen Pokok + Tunjangan Tetap)
   const bpjs = calculateBpjs(
     totalBasicIncome,
     input.fixedAllowance || 0,
@@ -394,7 +445,7 @@ export function calculateSalary(input: SalaryInput): SalaryCalculationResult {
     input.includeBpjsKetenagakerjaan
   );
 
-  // 7. Perhitungan PPh 21 TER
+  // 8. Perhitungan PPh 21 TER
   let pph21: Pph21Breakdown;
   if (input.calculatePph21) {
     pph21 = calculatePph21Ter(grossSalary, input.ptkpStatus, input.hasNpwp, input.taxMethod);
@@ -412,19 +463,19 @@ export function calculateSalary(input: SalaryInput): SalaryCalculationResult {
     };
   }
 
-  // 8. Potongan Lain-lain
+  // 9. Potongan Lain-lain
   const otherDeductionsTotal =
     (input.loanOrCashAdvance || 0) +
     (input.absenceDeduction || 0) +
     (input.cooperativeFee || 0) +
     (input.otherDeduction || 0);
 
-  // 9. Potongan Karyawan
+  // 10. Potongan Karyawan
   // Jika metode pajak 'nett' (perusahaan tanggung) atau 'gross_up' (diberi tunjangan pajak), pph21 tidak mengurangi take home pay karyawan
   const taxCutForEmployee = input.taxMethod === 'gross' ? pph21.monthlyPph21 : 0;
   const totalEmployeeDeductions = bpjs.totalEmployeeBpjs + taxCutForEmployee + otherDeductionsTotal;
 
-  // 10. Take Home Pay (THP)
+  // 11. Take Home Pay (THP)
   let netSalary = grossSalary - totalEmployeeDeductions;
   if (input.taxMethod === 'gross_up' && pph21.grossUpTaxAllowance) {
     // Gross-up: Tambah tunjangan pajak lalu kurangi potongan pajak yang sama
@@ -432,7 +483,7 @@ export function calculateSalary(input: SalaryInput): SalaryCalculationResult {
   }
   netSalary = Math.max(0, netSalary);
 
-  // 11. Total Biaya Perusahaan (Company Total Cost)
+  // 12. Total Biaya Perusahaan (Company Total Cost)
   let taxCostForCompany = 0;
   if (input.taxMethod === 'nett') {
     taxCostForCompany = pph21.monthlyPph21;
@@ -449,6 +500,11 @@ export function calculateSalary(input: SalaryInput): SalaryCalculationResult {
     computedDailyPay,
     totalBasicIncome,
     computedTransportAllowance,
+    transportMultiplier,
+    transportUnitRate,
+    transportEvents,
+    computedVariableAllowances,
+    activeVariableAllowances,
     effectiveDailyRate,
     actualWorkingDays,
     standardWorkingDays,
