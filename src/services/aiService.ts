@@ -54,6 +54,17 @@ export interface FinancialProfilePayload {
   };
 }
 
+async function parseApiResponse<T>(response: Response, defaultError: string): Promise<T> {
+  if (!response.ok) {
+    if (response.status === 504 || response.status === 502) {
+      throw new Error('Waktu tunggu layanan AI habis. Silakan klik Coba Lagi.');
+    }
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.error || `${defaultError} (HTTP ${response.status})`);
+  }
+  return (await response.json()) as T;
+}
+
 export const aiService = {
   async parseReceipt(imageBase64: string, mimeType: string = 'image/jpeg'): Promise<ParsedReceiptData> {
     const response = await fetch('/api/ai/parse-receipt', {
@@ -62,12 +73,7 @@ export const aiService = {
       body: JSON.stringify({ imageBase64, mimeType }),
     });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Gagal memproses struk (HTTP ${response.status})`);
-    }
-
-    return await response.json();
+    return parseApiResponse<ParsedReceiptData>(response, 'Gagal memproses struk');
   },
 
   async parseChatMessage(message: string, financialContext?: any): Promise<ParsedChatResult> {
@@ -77,12 +83,7 @@ export const aiService = {
       body: JSON.stringify({ message, financialContext }),
     });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Gagal memproses pesan AI (HTTP ${response.status})`);
-    }
-
-    return await response.json();
+    return parseApiResponse<ParsedChatResult>(response, 'Gagal memproses pesan AI');
   },
 
   async generateRecommendations(financialProfile: FinancialProfilePayload): Promise<AiFinancialReport> {
@@ -92,12 +93,7 @@ export const aiService = {
       body: JSON.stringify({ financialProfile }),
     });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Gagal menyusun rekomendasi AI (HTTP ${response.status})`);
-    }
-
-    return await response.json();
+    return parseApiResponse<AiFinancialReport>(response, 'Gagal menyusun rekomendasi AI');
   },
 
   async consultFinancialAdvisor(
@@ -111,12 +107,10 @@ export const aiService = {
       body: JSON.stringify({ message, history, financialProfile }),
     });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Gagal menghubungi Konsultan AI (HTTP ${response.status})`);
-    }
-
-    return await response.json();
+    return parseApiResponse<{ reply: string; followUpSuggestions: string[] }>(
+      response,
+      'Gagal menghubungi Konsultan AI'
+    );
   },
 
   async getFinancialInsights(summaryData: any): Promise<FinancialHealthScore> {

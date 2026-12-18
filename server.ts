@@ -14,7 +14,7 @@ export const app = express();
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-const DEFAULT_AI_MODEL = 'gemini-4-hydrogen';
+const FAST_AI_MODEL = 'gemini-3.5-flash-lite';
 
 // Shared Gemini AI client (server-side only)
 function getGeminiClient(): GoogleGenAI | null {
@@ -33,10 +33,168 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-function parseJsonSafe<T>(raw: string | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-  return JSON.parse(cleaned) as T;
+function parseJsonStrict<T>(raw: string | undefined): T {
+  if (!raw || !raw.trim()) {
+    throw new Error('Respon AI kosong.');
+  }
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    }
+    throw new Error('Format JSON respon AI tidak valid.');
+  }
+}
+
+async function createInteractionWithRetry(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI['interactions']['create']>[0]
+): Promise<{ output_text?: string }> {
+  let lastError: any;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = await ai.interactions.create({ ...params, stream: false } as any);
+      return result as { output_text?: string };
+    } catch (err: any) {
+      lastError = err;
+      const status = Number(err?.status || err?.code || 0);
+      const isRetryable = status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+      if (!isRetryable || attempt === 1) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+function formatGeminiError(error: any, fallbackMessage: string): { status: number; message: string } {
+  const rawStatus = Number(error?.status || error?.code || 0);
+  const rawMessage = String(error?.message || '');
+
+  if (rawStatus === 429 || /quota|rate limit|resource_exhausted/i.test(rawMessage)) {
+    return {
+      status: 429,
+      message: 'Permintaan ke layanan AI sedang padat. Tunggu beberapa detik lalu coba lagi.',
+    };
+  }
+  if (rawStatus === 401 || rawStatus === 403 || /api key|permission|unauthorized/i.test(rawMessage)) {
+    return {
+      status: 503,
+      message: 'Koneksi layanan AI belum terotorisasi. Periksa konfigurasi kunci API server.',
+    };
+  }
+  if (rawStatus === 504 || /timeout|deadline/i.test(rawMessage)) {
+    return {
+      status: 504,
+      message: 'Analisis AI membutuhkan waktu terlalu lama. Silakan klik Coba Lagi.',
+    };
+  }
+  return {
+    status: 500,
+    message: fallbackMessage,
+  };
+}
+
+function compactFinancialProfile(profile: any) {
+  if (!profile || typeof profile !== 'object') return {};
+  return {
+    asOfDate: profile.asOfDate,
+    totalNetWorth: profile.totalNetWorth,
+    currentSisaKas: profile.currentSisaKas,
+    monthlyIncome: profile.monthlyIncome,
+    monthlyExpense: profile.monthlyExpense,
+    netCashflow: profile.netCashflow,
+    savingsRatePercent: profile.savingsRatePercent,
+    emergencyFundMonths: profile.emergencyFundMonths,
+    accounts: Array.isArray(profile.accounts) ? profile.accounts.slice(0, 12) : [],
+    topExpenseCategories: Array.isArray(profile.topExpenseCategories)
+      ? profile.topExpenseCategories.slice(0, 6)
+      : [],
+    budgets: Array.isArray(profile.budgets) ? profile.budgets.slice(0, 10) : [],
+    goals: Array.isArray(profile.goals) ? profile.goals.slice(0, 8) : [],
+    debts: profile.debts
+      ? {
+          totalPayableRemaining: profile.debts.totalPayableRemaining ?? 0,
+          totalReceivableRemaining: profile.debts.totalReceivableRemaining ?? 0,
+          monthlyInstallmentCommitment: profile.debts.monthlyInstallmentCommitment ?? 0,
+          activeDebtsCount: profile.debts.activeDebtsCount ?? 0,
+          items: Array.isArray(profile.debts.items) ? profile.debts.items.slice(0, 6) : [],
+        }
+      : undefined,
+  };
+}
+
+function normalizeRecommendationReport(raw: any) {
+  const executiveSummary =
+    typeof raw?.executiveSummary === 'string' && raw.executiveSummary.trim()
+      ? raw.executiveSummary.trim()
+      : '';
+
+  const rawPlan = raw?.allocationPlan || {};
+  let needs = Number(rawPlan.needsPercent);
+  let wants = Number(rawPlan.wantsPercent);
+  let savings = Number(rawPlan.savingsInvestPercent);
+
+  if (!Number.isFinite(needs) || !Number.isFinite(wants) || !Number.isFinite(savings) || needs + wants + savings <= 0) {
+    needs = 50;
+    wants = 25;
+    savings = 25;
+  } else {
+    const total = needs + wants + savings;
+    needs = Math.round((needs / total) * 100);
+    wants = Math.round((wants / total) * 100);
+    savings = Math.max(0, 100 - needs - wants);
+  }
+
+  const validPriorities = new Set(['tinggi', 'sedang', 'rendah']);
+  const recommendations = Array.isArray(raw?.recommendations)
+    ? raw.recommendations
+        .filter((r: any) => r && typeof r.title === 'string' && r.title.trim())
+        .map((r: any, idx: number) => {
+          const prio = String(r.priority || 'sedang').toLowerCase();
+          return {
+            id: typeof r.id === 'string' && r.id.trim() ? r.id : `rec-${idx + 1}`,
+            title: r.title.trim(),
+            category: typeof r.category === 'string' && r.category.trim() ? r.category.trim() : 'Arus Kas',
+            priority: (validPriorities.has(prio) ? prio : 'sedang') as 'tinggi' | 'sedang' | 'rendah',
+            impactEstimate: typeof r.impactEstimate === 'string' ? r.impactEstimate.trim() : '',
+            diagnosis: typeof r.diagnosis === 'string' ? r.diagnosis.trim() : '',
+            actionSteps: Array.isArray(r.actionSteps)
+              ? r.actionSteps.map((s: any) => String(s || '').trim()).filter(Boolean)
+              : [],
+          };
+        })
+    : [];
+
+  const warnings = Array.isArray(raw?.warnings)
+    ? raw.warnings.map((w: any) => String(w || '').trim()).filter(Boolean)
+    : [];
+
+  return {
+    executiveSummary,
+    allocationPlan: {
+      needsPercent: needs,
+      wantsPercent: wants,
+      savingsInvestPercent: savings,
+      rationale:
+        typeof rawPlan.rationale === 'string' && rawPlan.rationale.trim()
+          ? rawPlan.rationale.trim()
+          : 'Rasio disesuaikan berdasarkan arus kas, kewajiban cicilan, dan kesiapan dana darurat Anda.',
+    },
+    recommendations,
+    warnings,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 // 1. API: Parse receipt image using Gemini Interactions API
@@ -57,9 +215,10 @@ app.post('/api/ai/parse-receipt', async (req, res) => {
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
     const todayIso = new Date().toISOString().split('T')[0];
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_AI_MODEL,
+    const interaction = await createInteractionWithRetry(ai, {
+      model: FAST_AI_MODEL,
       store: false,
+      generation_config: { thinking_level: 'minimal', max_output_tokens: 1800 },
       input: [
         {
           type: 'image',
@@ -68,23 +227,13 @@ app.post('/api/ai/parse-receipt', async (req, res) => {
         },
         {
           type: 'text',
-          text: `Kamu adalah asisten OCR & Analisis Struk Keuangan Indonesia yang sangat teliti.
-Analisis gambar struk/nota/bukti pembayaran/faktur ini dan ekstrak data selengkap dan seakurat mungkin dalam format JSON terstruktur.
+          text: `Kamu adalah asisten OCR & Analisis Struk Keuangan Indonesia yang teliti.
+Analisis gambar struk/nota/bukti pembayaran ini dan ekstrak data seakurat mungkin dalam format JSON terstruktur.
 
-Kategori yang disarankan dapat berupa salah satu dari:
-- "Makanan & Minuman"
-- "Belanja & Groceries"
-- "Transportasi"
-- "Tagihan & Utilitas"
-- "Kesehatan & Farmasi"
-- "Hiburan & Rekreasi"
-- "Kebutuhan Rumah"
-- "Pendidikan & Kerja"
-- "Lainnya"
+Kategori yang disarankan:
+"Makanan & Minuman", "Belanja & Groceries", "Transportasi", "Tagihan & Utilitas", "Kesehatan & Farmasi", "Hiburan & Rekreasi", "Kebutuhan Rumah", "Pendidikan & Kerja", "Lainnya".
 
-Jika ada item/barang belanjaan tertera, ekstrak setiap baris nama barang, kuantitas (quantity), harga satuan (price dalam Rupiah integer), total per item, dan perkiraan kategori item tersebut.
-Jika harga tidak ada desimal, gunakan integer.
-Jika tanggal struk tidak tertera jelas, gunakan tanggal hari ini (${todayIso}).`,
+Ekstrak setiap item (name, quantity, price, total dalam Rupiah integer). Jika tanggal tidak tertera jelas, gunakan ${todayIso}.`,
         },
       ],
       response_format: {
@@ -93,47 +242,45 @@ Jika tanggal struk tidak tertera jelas, gunakan tanggal hari ini (${todayIso}).`
         schema: {
           type: 'object',
           properties: {
-            merchant: { type: 'string', description: 'Nama toko/merchant/kasir/restoran' },
+            merchant: { type: 'string', description: 'Nama toko/merchant/restoran' },
             date: { type: 'string', description: 'Tanggal transaksi format YYYY-MM-DD' },
             time: { type: 'string', description: 'Waktu transaksi format HH:mm' },
-            receiptNumber: { type: 'string', description: 'Nomor nota/struk/referensi jika ada' },
+            receiptNumber: { type: 'string', description: 'Nomor nota/referensi jika ada' },
             items: {
               type: 'array',
               items: {
                 type: 'object',
                 properties: {
-                  name: { type: 'string', description: 'Nama produk/item' },
-                  quantity: { type: 'number', description: 'Jumlah kuantitas' },
-                  price: { type: 'number', description: 'Harga satuan dalam Rupiah' },
-                  total: { type: 'number', description: 'Total harga item dalam Rupiah' },
-                  category: { type: 'string', description: 'Kategori item' },
+                  name: { type: 'string' },
+                  quantity: { type: 'number' },
+                  price: { type: 'number' },
+                  total: { type: 'number' },
+                  category: { type: 'string' },
                 },
                 required: ['name', 'quantity', 'price', 'total'],
               },
             },
-            subtotal: { type: 'number', description: 'Subtotal sebelum diskon dan pajak' },
-            tax: { type: 'number', description: 'PPN / Pajak (0 jika tidak ada)' },
-            serviceCharge: { type: 'number', description: 'Biaya layanan / Service charge (0 jika tidak ada)' },
-            discount: { type: 'number', description: 'Potongan harga / diskon (0 jika tidak ada)' },
-            total: { type: 'number', description: 'Total akhir yang dibayarkan dalam Rupiah' },
-            paymentMethod: { type: 'string', description: 'Metode pembayaran (Tunai, QRIS, Debit BCA, dll.)' },
-            suggestedCategory: { type: 'string', description: 'Kategori utama pengeluaran' },
-            confidence: { type: 'number', description: 'Tingkat keyakinan ekstraksi antara 0 dan 1' },
-            notes: { type: 'string', description: 'Catatan ringkas ekstraksi struk' },
+            subtotal: { type: 'number' },
+            tax: { type: 'number' },
+            serviceCharge: { type: 'number' },
+            discount: { type: 'number' },
+            total: { type: 'number' },
+            paymentMethod: { type: 'string' },
+            suggestedCategory: { type: 'string' },
+            confidence: { type: 'number' },
+            notes: { type: 'string' },
           },
           required: ['merchant', 'date', 'items', 'total', 'suggestedCategory'],
         },
       },
     });
 
-    const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text, {});
+    const parsed = parseJsonStrict<Record<string, unknown>>(interaction.output_text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in /api/ai/parse-receipt:', error);
-    return res.status(500).json({
-      error: 'Gagal memproses struk dengan AI.',
-      details: error?.message || 'Unknown error',
-    });
+    const formatted = formatGeminiError(error, 'Gagal memproses struk dengan AI. Silakan coba lagi.');
+    return res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -159,6 +306,7 @@ app.post('/api/ai/parse-chat', async (req, res) => {
     const accountsContextStr =
       userAccounts.length > 0
         ? userAccounts
+            .slice(0, 15)
             .map(
               (a) =>
                 `- ID: ${a.id} | Nama: "${a.name}" | Tipe: ${a.type} | Provider: ${a.provider} | Saldo: Rp ${a.balance || 0}`
@@ -168,66 +316,44 @@ app.post('/api/ai/parse-chat', async (req, res) => {
 
     const systemPrompt = `Kamu adalah ArthaAI, asisten pencatat transaksi keuangan pribadi Indonesia yang ramah, ringkas, dan akurat.
 
-DAFTAR REKENING & DOMPET PENGGUNA YANG TERDAFTAR DI APLIKASI:
+DAFTAR REKENING & DOMPET PENGGUNA:
 ${accountsContextStr}
 
-ATURAN WAJIB PEMILIHAN AKUN ('accountName' & 'destinationAccountName'):
-1. Cocokkan akun pembayaran PERSIS dengan apa yang disebut pengguna:
-   - "bca" / "qris bca" / "debit bca" -> pilih nama akun BCA pengguna dari daftar di atas.
-   - "mandiri" / "livin" -> pilih nama akun Mandiri pengguna.
-   - "bri" / "brimo" -> pilih nama akun BRI pengguna.
-   - "bni" / "wondr" -> pilih nama akun BNI pengguna.
-   - "bsi" -> pilih nama akun BSI pengguna.
-   - "cimb" / "octo" -> pilih nama akun CIMB pengguna.
-   - "jago" -> pilih nama akun Bank Jago pengguna.
-   - "seabank" -> pilih nama akun SeaBank pengguna.
-   - "gopay" / "gojek" -> pilih nama akun GoPay pengguna.
-   - "ovo" -> pilih nama akun OVO pengguna.
-   - "dana" -> pilih nama akun DANA pengguna.
-   - "shopee" / "spay" / "shopeepay" -> pilih nama akun ShopeePay pengguna.
-   - "cash" / "tunai" / "dompet" -> pilih nama akun tipe 'cash' jika tersedia.
-   - Jika tidak menyebut nama bank/dompet:
-     * Pengeluaran kecil harian -> pilih akun tipe 'cash' jika ada.
-     * Pemasukan / Gaji -> pilih rekening bank utama.
+ATURAN WAJIB:
+1. Cocokkan nama akun PERSIS dengan rekening pengguna di atas (bca, mandiri, bri, bni, bsi, cimb, jago, seabank, gopay, ovo, dana, shopeepay, cash). Jika tidak disebut: pengeluaran kecil harian -> akun cash; gaji/pemasukan -> rekening bank utama.
 2. Jika TRANSFER / TOP UP: 'accountName' adalah pengirim dan 'destinationAccountName' adalah penerima.
-3. Jika pengguna hanya BERTANYA atau KONSULTASI tanpa menyebut nominal transaksi untuk dicatat, set action = "FINANCIAL_ADVICE" dan transactions = [].
+3. Jika pengguna hanya bertanya tanpa transaksi, set action = "FINANCIAL_ADVICE" dan transactions = [].
 4. Konversi nominal: '25rb'/'25k' = 25000, '1.5jt' = 1500000, '500rb' = 500000.
-5. Gunakan kategori dari: ["Makanan & Minuman", "Belanja & Groceries", "Transportasi", "Tagihan & Utilitas", "Hiburan & Rekreasi", "Kesehatan & Farmasi", "Pendidikan & Kerja", "Investasi & Tabungan", "Gaji & Pendapatan", "Bisnis & Sampingan", "Hadiah & Bonus", "Transfer Antar Rekening", "Lain-lain"].
+5. Kategori: ["Makanan & Minuman", "Belanja & Groceries", "Transportasi", "Tagihan & Utilitas", "Hiburan & Rekreasi", "Kesehatan & Farmasi", "Pendidikan & Kerja", "Investasi & Tabungan", "Gaji & Pendapatan", "Bisnis & Sampingan", "Hadiah & Bonus", "Transfer Antar Rekening", "Lain-lain"].
 6. Tanggal Hari Ini: ${currentDate}.`;
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_AI_MODEL,
+    const interaction = await createInteractionWithRetry(ai, {
+      model: FAST_AI_MODEL,
       store: false,
       system_instruction: systemPrompt,
       input: message,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal', max_output_tokens: 1400 },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
         schema: {
           type: 'object',
           properties: {
-            action: {
-              type: 'string',
-              description: 'ADD_TRANSACTION, FINANCIAL_ADVICE, QUERY_FINANCES, atau TRANSFER',
-            },
-            aiReply: {
-              type: 'string',
-              description: 'Respon percakapan yang ramah dan informatif dalam Bahasa Indonesia',
-            },
+            action: { type: 'string' },
+            aiReply: { type: 'string' },
             transactions: {
               type: 'array',
               items: {
                 type: 'object',
                 properties: {
-                  type: { type: 'string', description: 'expense, income, atau transfer' },
-                  amount: { type: 'number', description: 'Jumlah nominal dalam Rupiah (integer)' },
-                  title: { type: 'string', description: 'Judul / keterangan transaksi' },
-                  category: { type: 'string', description: 'Kategori transaksi' },
-                  accountName: { type: 'string', description: 'Nama akun asal / dompet' },
-                  destinationAccountName: { type: 'string', description: 'Nama akun tujuan (khusus transfer)' },
-                  date: { type: 'string', description: 'Format YYYY-MM-DD' },
-                  notes: { type: 'string', description: 'Catatan tambahan' },
+                  type: { type: 'string' },
+                  amount: { type: 'number' },
+                  title: { type: 'string' },
+                  category: { type: 'string' },
+                  accountName: { type: 'string' },
+                  destinationAccountName: { type: 'string' },
+                  date: { type: 'string' },
+                  notes: { type: 'string' },
                   tags: {
                     type: 'array',
                     items: { type: 'string' },
@@ -236,28 +362,19 @@ ATURAN WAJIB PEMILIHAN AKUN ('accountName' & 'destinationAccountName'):
                 required: ['type', 'amount', 'title', 'category', 'accountName', 'date'],
               },
             },
-            financialInsight: {
-              type: 'string',
-              description: 'Insight atau tips finansial singkat yang relevan',
-            },
+            financialInsight: { type: 'string' },
           },
           required: ['action', 'aiReply', 'transactions'],
         },
       },
     });
 
-    const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text, {
-      action: 'FINANCIAL_ADVICE',
-      aiReply: 'Pesan telah diterima.',
-      transactions: [],
-    });
+    const parsed = parseJsonStrict<Record<string, unknown>>(interaction.output_text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in /api/ai/parse-chat:', error);
-    return res.status(500).json({
-      error: 'Gagal memproses pesan AI chat.',
-      details: error?.message || 'Unknown error',
-    });
+    const formatted = formatGeminiError(error, 'Gagal memproses pesan AI chat. Silakan coba lagi.');
+    return res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -276,24 +393,24 @@ app.post('/api/ai/recommendations', async (req, res) => {
       });
     }
 
-    const systemInstruction = `Kamu adalah perencana keuangan pribadi profesional bersertifikat (Certified Financial Planner / CFP) untuk nasabah di Indonesia.
-Tugasmu adalah mengaudit data keuangan riil nasabah (rekening, saldo, arus kas bulanan, kategori pengeluaran, anggaran, target tabungan, serta hutang/cicilan) dan menyusun laporan rekomendasi strategis yang konkret, jujur, terukur dalam Rupiah, dan mudah dieksekusi.
+    const compactProfile = compactFinancialProfile(financialProfile);
+
+    const systemInstruction = `Kamu adalah perencana keuangan pribadi profesional (CFP) di Indonesia.
+Audit data keuangan riil nasabah dan hasilkan laporan rekomendasi strategis yang konkret, terukur dalam Rupiah, dan ringkas.
 
 Aturan ketat:
-- Seluruh analisis dan angka HARUS merujuk pada data riil yang diberikan, jangan mengarang nominal yang tidak ada di data.
-- Gunakan Bahasa Indonesia profesional namun mudah dipahami, tanpa jargon kosong.
-- Berikan 4 hingga 5 rekomendasi prioritas dengan langkah aksi nyata (2-3 langkah konkret per rekomendasi).
-- Pastikan total needsPercent + wantsPercent + savingsInvestPercent = 100.
-- Jika terdapat risiko mendesak (misalnya pengeluaran melebihi pemasukan, anggaran jebol, dana darurat < 3 bulan, atau cicilan mendekati jatuh tempo), tuliskan secara jelas di array "warnings".`;
+- Semua angka wajib merujuk pada data riil nasabah (jangan mengarang angka).
+- Gunakan Bahasa Indonesia profesional yang jelas dan langsung ke inti.
+- Berikan 4 rekomendasi prioritas dengan 2-3 langkah eksekusi konkret dan singkat per rekomendasi.
+- Total needsPercent + wantsPercent + savingsInvestPercent harus sama dengan 100.
+- Jika ada risiko mendesak (defisit arus kas, dana darurat < 3 bulan, anggaran jebol, atau beban cicilan tinggi), masukkan ke array "warnings".`;
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_AI_MODEL,
+    const interaction = await createInteractionWithRetry(ai, {
+      model: FAST_AI_MODEL,
       store: false,
       system_instruction: systemInstruction,
-      input: `Analisis data keuangan riil berikut dan hasilkan rekomendasi keuangan strategis dalam format JSON:\n${JSON.stringify(
-        financialProfile
-      )}`,
-      generation_config: { thinking_level: 'medium' },
+      input: `Analisis data keuangan riil berikut dalam format JSON:\n${JSON.stringify(compactProfile)}`,
+      generation_config: { thinking_level: 'minimal', max_output_tokens: 2400 },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -302,21 +419,15 @@ Aturan ketat:
           properties: {
             executiveSummary: {
               type: 'string',
-              description: 'Ringkasan evaluasi kondisi keuangan keseluruhan (2-3 kalimat padat berbasis angka riil)',
+              description: 'Evaluasi kondisi keuangan dalam 2-3 kalimat padat berbasis angka riil',
             },
             allocationPlan: {
               type: 'object',
               properties: {
-                needsPercent: { type: 'number', description: 'Persentase ideal kebutuhan pokok (misal 50)' },
-                wantsPercent: { type: 'number', description: 'Persentase ideal gaya hidup/keinginan (misal 25)' },
-                savingsInvestPercent: {
-                  type: 'number',
-                  description: 'Persentase ideal tabungan, dana darurat & investasi (misal 25)',
-                },
-                rationale: {
-                  type: 'string',
-                  description: 'Alasan singkat penyesuaian rasio alokasi berdasarkan kondisi riil nasabah',
-                },
+                needsPercent: { type: 'number' },
+                wantsPercent: { type: 'number' },
+                savingsInvestPercent: { type: 'number' },
+                rationale: { type: 'string' },
               },
               required: ['needsPercent', 'wantsPercent', 'savingsInvestPercent', 'rationale'],
             },
@@ -326,24 +437,17 @@ Aturan ketat:
                 type: 'object',
                 properties: {
                   id: { type: 'string' },
-                  title: { type: 'string', description: 'Judul rekomendasi yang spesifik dan actionable' },
+                  title: { type: 'string' },
                   category: {
                     type: 'string',
                     enum: ['Penghematan', 'Dana Darurat', 'Hutang & Cicilan', 'Investasi', 'Anggaran', 'Arus Kas'],
                   },
                   priority: { type: 'string', enum: ['tinggi', 'sedang', 'rendah'] },
-                  impactEstimate: {
-                    type: 'string',
-                    description: 'Estimasi dampak finansial terukur (misal: Potensi hemat ~Rp 450.000/bulan)',
-                  },
-                  diagnosis: {
-                    type: 'string',
-                    description: 'Temuan faktual dari data keuangan pengguna',
-                  },
+                  impactEstimate: { type: 'string' },
+                  diagnosis: { type: 'string' },
                   actionSteps: {
                     type: 'array',
                     items: { type: 'string' },
-                    description: '2 hingga 3 langkah eksekusi konkret',
                   },
                 },
                 required: ['id', 'title', 'category', 'priority', 'impactEstimate', 'diagnosis', 'actionSteps'],
@@ -352,7 +456,6 @@ Aturan ketat:
             warnings: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Peringatan risiko keuangan penting jika ada (array kosong jika kondisi aman)',
             },
           },
           required: ['executiveSummary', 'allocationPlan', 'recommendations', 'warnings'],
@@ -360,17 +463,23 @@ Aturan ketat:
       },
     });
 
-    const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text, {});
-    return res.json({
-      ...parsed,
-      generatedAt: new Date().toISOString(),
-    });
+    const parsed = parseJsonStrict<Record<string, unknown>>(interaction.output_text);
+    const normalized = normalizeRecommendationReport(parsed);
+
+    if (!normalized.executiveSummary && normalized.recommendations.length === 0) {
+      return res.status(502).json({
+        error: 'Respon rekomendasi AI tidak lengkap. Silakan klik Coba Lagi.',
+      });
+    }
+
+    return res.json(normalized);
   } catch (error: any) {
     console.error('Error in /api/ai/recommendations:', error);
-    return res.status(500).json({
-      error: 'Gagal menyusun rekomendasi keuangan AI. Silakan coba lagi.',
-      details: error?.message || 'Unknown error',
-    });
+    const formatted = formatGeminiError(
+      error,
+      'Gagal menyusun rekomendasi keuangan AI. Silakan coba lagi.'
+    );
+    return res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -389,50 +498,48 @@ app.post('/api/ai/consult', async (req, res) => {
       });
     }
 
+    const compactProfile = compactFinancialProfile(financialProfile);
+
     const recentHistory = Array.isArray(history)
       ? history
-          .slice(-8)
+          .slice(-6)
           .map(
             (m: { role?: string; content?: string }) =>
-              `${m.role === 'assistant' ? 'Konsultan' : 'Nasabah'}: ${String(m.content || '').slice(0, 1200)}`
+              `${m.role === 'assistant' ? 'Konsultan' : 'Nasabah'}: ${String(m.content || '').slice(0, 800)}`
           )
           .join('\n')
       : '';
 
     const systemInstruction = `Kamu adalah Artha Advisor, konsultan keuangan pribadi profesional (CFP) di Indonesia.
-Kamu sedang berkonsultasi langsung dengan nasabah menggunakan data keuangan riil mereka berikut:
-${JSON.stringify(financialProfile || {})}
+Data keuangan riil nasabah:
+${JSON.stringify(compactProfile)}
 
-Panduan jawaban konsultasi:
-1. Jawab pertanyaan nasabah secara mendalam, terstruktur, objektif, dan langsung merujuk pada angka riil dari profil keuangan mereka (total saldo, pemasukan, pengeluaran, kategori boros, hutang/cicilan, target tabungan, atau rasio tabungan).
-2. Jika nasabah bertanya simulasi keputusan (misalnya: beli barang/cicilan baru, melunasi hutang lebih cepat, alokasi gaji, atau instrumen investasi seperti RDPU/SBN/Obligasi/Saham), berikan hitung-hitungan konkret dalam Rupiah dan sebutkan risiko serta alternatif terbaiknya.
-3. Susun jawaban dengan rapi menggunakan poin bernomor atau paragraf pendek agar sangat nyaman dibaca. Hindari kalimat basa-basi berlebihan.
-4. Sertakan 3 saran pertanyaan lanjutan singkat yang relevan pada array "followUpSuggestions".`;
+Panduan jawaban:
+1. Jawab pertanyaan nasabah secara terstruktur, objektif, dan langsung merujuk pada angka riil nasabah dalam Rupiah.
+2. Untuk simulasi keputusan (cicilan, pelunasan hutang, alokasi gaji, dana darurat, investasi), berikan hitung-hitungan konkret dan risiko utamanya.
+3. Susun jawaban rapi dengan poin bernomor atau paragraf pendek, padat tanpa basa-basi.
+4. Sertakan 3 saran pertanyaan lanjutan singkat pada array "followUpSuggestions".`;
 
     const promptInput = recentHistory
       ? `Riwayat percakapan sebelumnya:\n${recentHistory}\n\nPertanyaan terbaru nasabah:\n${message}`
       : message;
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_AI_MODEL,
+    const interaction = await createInteractionWithRetry(ai, {
+      model: FAST_AI_MODEL,
       store: false,
       system_instruction: systemInstruction,
       input: promptInput,
-      generation_config: { thinking_level: 'medium' },
+      generation_config: { thinking_level: 'minimal', max_output_tokens: 1600 },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
         schema: {
           type: 'object',
           properties: {
-            reply: {
-              type: 'string',
-              description: 'Jawaban konsultasi keuangan yang terstruktur, jelas, dan berbasis data riil nasabah',
-            },
+            reply: { type: 'string' },
             followUpSuggestions: {
               type: 'array',
               items: { type: 'string' },
-              description: '3 saran pertanyaan lanjutan yang relevan untuk nasabah',
             },
           },
           required: ['reply', 'followUpSuggestions'],
@@ -440,29 +547,29 @@ Panduan jawaban konsultasi:
       },
     });
 
-    const parsed = parseJsonSafe<{ reply?: string; followUpSuggestions?: string[] }>(
-      interaction.output_text,
-      {}
+    const parsed = parseJsonStrict<{ reply?: string; followUpSuggestions?: string[] }>(
+      interaction.output_text
     );
 
-    if (!parsed.reply) {
+    if (!parsed.reply || !parsed.reply.trim()) {
       return res.status(502).json({
         error: 'Respon AI tidak lengkap. Silakan kirim ulang pertanyaan Anda.',
       });
     }
 
     return res.json({
-      reply: parsed.reply,
+      reply: parsed.reply.trim(),
       followUpSuggestions: Array.isArray(parsed.followUpSuggestions)
-        ? parsed.followUpSuggestions.slice(0, 3)
+        ? parsed.followUpSuggestions.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 3)
         : [],
     });
   } catch (error: any) {
     console.error('Error in /api/ai/consult:', error);
-    return res.status(500).json({
-      error: 'Gagal terhubung ke Konsultan Keuangan AI. Silakan coba lagi.',
-      details: error?.message || 'Unknown error',
-    });
+    const formatted = formatGeminiError(
+      error,
+      'Gagal terhubung ke Konsultan Keuangan AI. Silakan coba lagi.'
+    );
+    return res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -478,28 +585,27 @@ app.post('/api/ai/insights', async (req, res) => {
       });
     }
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_AI_MODEL,
+    const interaction = await createInteractionWithRetry(ai, {
+      model: FAST_AI_MODEL,
       store: false,
       input: `Analisis data ringkasan keuangan berikut dan berikan penilaian kesehatan finansial (0-100), diagnosis, kategori pengeluaran tertinggi, estimasi potensi penghematan, serta 3 rekomendasi taktis dalam Bahasa Indonesia.\nData: ${JSON.stringify(
         summaryData
       )}`,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal', max_output_tokens: 1200 },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
         schema: {
           type: 'object',
           properties: {
-            healthScore: { type: 'number', description: 'Skor kesehatan finansial 0-100' },
-            status: { type: 'string', description: 'Misal: Perlu Perhatian, Sehat, Sangat Sehat, Prima' },
-            summary: { type: 'string', description: 'Ringkasan analisis komprehensif' },
-            topSpendingCategory: { type: 'string', description: 'Kategori pengeluaran terbesar' },
-            potentialSavings: { type: 'string', description: 'Estimasi nominal/area yang bisa dihemat' },
+            healthScore: { type: 'number' },
+            status: { type: 'string' },
+            summary: { type: 'string' },
+            topSpendingCategory: { type: 'string' },
+            potentialSavings: { type: 'string' },
             actionableTips: {
               type: 'array',
               items: { type: 'string' },
-              description: '3 tips aksi nyata untuk meningkatkan tabungan',
             },
           },
           required: ['healthScore', 'status', 'summary', 'actionableTips'],
@@ -507,11 +613,12 @@ app.post('/api/ai/insights', async (req, res) => {
       },
     });
 
-    const parsed = parseJsonSafe<Record<string, unknown>>(interaction.output_text, {});
+    const parsed = parseJsonStrict<Record<string, unknown>>(interaction.output_text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in /api/ai/insights:', error);
-    return res.status(500).json({ error: 'Gagal membuat analisis finansial AI.' });
+    const formatted = formatGeminiError(error, 'Gagal membuat analisis finansial AI.');
+    return res.status(formatted.status).json({ error: formatted.message });
   }
 });
 

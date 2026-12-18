@@ -588,22 +588,22 @@ export const AiFinancialAdvisor: React.FC<AiFinancialAdvisorProps> = ({
                       Rekomendasi Alokasi Pemasukan
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {report.allocationPlan.rationale}
+                      {report.allocationPlan?.rationale}
                     </p>
                   </div>
 
                   {/* Stacked bar */}
                   <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
                     <div
-                      style={{ width: `${report.allocationPlan.needsPercent}%` }}
+                      style={{ width: `${report.allocationPlan?.needsPercent ?? 50}%` }}
                       className="bg-blue-600 h-full"
                     />
                     <div
-                      style={{ width: `${report.allocationPlan.wantsPercent}%` }}
+                      style={{ width: `${report.allocationPlan?.wantsPercent ?? 25}%` }}
                       className="bg-amber-500 h-full"
                     />
                     <div
-                      style={{ width: `${report.allocationPlan.savingsInvestPercent}%` }}
+                      style={{ width: `${report.allocationPlan?.savingsInvestPercent ?? 25}%` }}
                       className="bg-emerald-500 h-full"
                     />
                   </div>
@@ -612,17 +612,17 @@ export const AiFinancialAdvisor: React.FC<AiFinancialAdvisorProps> = ({
                     {[
                       {
                         label: 'Kebutuhan Pokok & Kewajiban',
-                        pct: report.allocationPlan.needsPercent,
+                        pct: report.allocationPlan?.needsPercent ?? 50,
                         dot: 'bg-blue-600',
                       },
                       {
                         label: 'Gaya Hidup & Keinginan',
-                        pct: report.allocationPlan.wantsPercent,
+                        pct: report.allocationPlan?.wantsPercent ?? 25,
                         dot: 'bg-amber-500',
                       },
                       {
                         label: 'Tabungan, Dana Darurat & Investasi',
-                        pct: report.allocationPlan.savingsInvestPercent,
+                        pct: report.allocationPlan?.savingsInvestPercent ?? 25,
                         dot: 'bg-emerald-500',
                       },
                     ].map((row) => (
@@ -650,10 +650,10 @@ export const AiFinancialAdvisor: React.FC<AiFinancialAdvisorProps> = ({
               {/* Prioritized Recommendations Grid */}
               <div className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Rekomendasi Aksi Prioritas ({report.recommendations.length})
+                  Rekomendasi Aksi Prioritas ({(report.recommendations || []).length})
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {report.recommendations.map((rec) => {
+                  {(report.recommendations || []).map((rec) => {
                     const pStyle = PRIORITY_STYLES[rec.priority] || PRIORITY_STYLES.sedang;
                     return (
                       <div
@@ -689,7 +689,7 @@ export const AiFinancialAdvisor: React.FC<AiFinancialAdvisorProps> = ({
                           )}
 
                           <div className="space-y-1.5 pt-1">
-                            {rec.actionSteps.map((step, idx) => (
+                            {(rec.actionSteps || []).map((step, idx) => (
                               <div
                                 key={idx}
                                 className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300"
