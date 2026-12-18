@@ -33,10 +33,12 @@ import {
   Edit2,
   HandCoins,
   RotateCcw,
+  CalendarRange,
+  Sparkles,
 } from 'lucide-react';
 import { NavTab } from './Header';
 import { ConfirmModal } from './ConfirmModal';
-import { CashForecastCalendar } from './CashForecastCalendar';
+import { BankLogo } from './BankLogo';
 
 interface DashboardProps {
   accounts: Account[];
@@ -611,17 +613,50 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      {/* Kalender Perkiraan Sisa Kas (Perhitungan Riil Mutasi Transaksi & Jadwal Cicilan) */}
-      <CashForecastCalendar
-        accounts={accounts}
-        transactions={transactions}
-        debts={debts}
-        budgets={budgets}
-        isPrivacyMode={isPrivacyMode}
-        onOpenNewTransaction={onOpenNewTransaction}
-        onSelectTransaction={onSelectTransaction}
-        onNavigateToDebts={() => onNavigate('debts')}
-      />
+      {/* Quick Navigation Strip to Dedicated Forecast & AI Consultant Tabs */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('forecast')}
+          className="fintech-card px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+              <CalendarRange className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                Kalender Kas & Proyeksi Harian
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Pantau estimasi sisa kas harian, tagihan & jadwal cicilan
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('advisor')}
+          className="fintech-card px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                Konsultan & Rekomendasi Keuangan AI
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Audit alokasi gaji, dana darurat & konsultasi strategi personal
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 shrink-0" />
+        </button>
+      </div>
 
       {/* Main Dynamic Charts & Category Breakdown Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1134,26 +1169,35 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Row 3: Accounts & Financial Health */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Accounts & Wallets */}
-        <div className="lg:col-span-2 fintech-card rounded-2xl p-5 sm:p-6">
+        {/* Accounts & Wallets Preview */}
+        <div className="lg:col-span-2 fintech-card p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
             <div>
               <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-                Rekening, E-Wallet & Kas
+                Rekening & Dompet Utama
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Saldo berjalan per akun aktif
+                {accounts.length} rekening aktif · Saldo efektif hingga hari ini
               </p>
             </div>
-            {onAddNewAccount && (
+            <div className="flex items-center gap-3">
+              {onAddNewAccount && (
+                <button
+                  onClick={onAddNewAccount}
+                  className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah</span>
+                </button>
+              )}
               <button
-                onClick={onAddNewAccount}
+                onClick={() => onNavigate('accounts')}
                 className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 inline-flex items-center gap-1 transition-colors cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Akun</span>
+                <span>Semua Rekening</span>
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
           </div>
 
           {accounts.length === 0 ? (
@@ -1168,7 +1212,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           ) : (
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {accounts.map((acc) => {
+              {accounts.slice(0, 6).map((acc) => {
                 const percentOfTotal =
                   totalNetWorth > 0 ? Math.round((acc.balance / totalNetWorth) * 100) : 0;
 
@@ -1179,12 +1223,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-[11px] font-bold shrink-0"
-                          style={{ backgroundColor: acc.color || '#4F46E5' }}
-                        >
-                          {acc.name.slice(0, 2).toUpperCase()}
-                        </div>
+                        <BankLogo provider={acc.provider} name={acc.name} size="md" />
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                             {acc.name}
@@ -1316,10 +1355,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
 
           <button
-            onClick={() => onNavigate('aichat')}
-            className="mt-5 w-full py-2 px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/70 rounded-xl transition-colors text-center cursor-pointer flex items-center justify-center gap-1"
+            onClick={() => onNavigate('advisor')}
+            className="mt-5 w-full py-2.5 px-3 text-xs font-semibold text-white bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 rounded-lg transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5"
           >
-            <span>Konsultasi ArthaAI</span>
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Konsultan & Rekomendasi AI</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -1395,7 +1435,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         <span className="text-slate-300 dark:text-slate-700">·</span>
                         <span>{tx.category}</span>
                         <span className="text-slate-300 dark:text-slate-700">·</span>
-                        <span className="truncate">{acc?.name || 'Rekening'}</span>
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <BankLogo provider={acc?.provider} name={acc?.name} size="xs" />
+                          <span className="truncate">{acc?.name || 'Rekening'}</span>
+                        </span>
                         {tx.source === 'ai_chat' && (
                           <>
                             <span className="text-slate-300 dark:text-slate-700">·</span>

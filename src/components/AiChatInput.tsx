@@ -273,7 +273,7 @@ export const AiChatInput: React.FC<AiChatInputProps> = ({
       const errorMsg: ChatMessage = {
         id: `msg-err-${Date.now()}`,
         sender: 'ai',
-        text: 'Maaf, terjadi gangguan saat memproses pesan. Namun Anda tetap dapat mencatat pengeluaran melalui tombol manual.',
+        text: `Maaf, gagal memproses pesan AI: ${error?.message || 'Periksa koneksi internet Anda.'} Anda tetap dapat mencatat transaksi melalui tombol Catat.`,
         timestamp: new Date().toISOString(),
       };
       setMessages([...newMessages, errorMsg]);
@@ -285,20 +285,15 @@ export const AiChatInput: React.FC<AiChatInputProps> = ({
   return (
     <div className="space-y-4 pb-12 flex flex-col h-[calc(100vh-140px)] min-h-[600px]">
       {/* Top Banner */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm shrink-0 flex items-center justify-between transition-colors">
+      <div className="fintech-card p-5 shrink-0 flex items-center justify-between transition-colors">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold shrink-0">
             <BotMessageSquare className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-bold text-slate-900 dark:text-white">ArthaAI Financial Assistant</h1>
-              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800">
-                Gemini 3.7 Flash
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-              Ketik catatan pengeluaran, pemasukan, atau tanya kondisi keuangan. Data transaksi otomatis dicatat langsung!
+            <h1 className="text-base font-bold text-slate-900 dark:text-white">Catat Transaksi via AI</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Ketik catatan pengeluaran, pemasukan, atau transfer secara alami — sistem otomatis mengenali nominal, kategori, dan rekening Anda.
             </p>
           </div>
         </div>
@@ -440,12 +435,11 @@ export const AiChatInput: React.FC<AiChatInputProps> = ({
 
         {isProcessing && (
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 text-xs font-bold animate-pulse">
+            <div className="w-8 h-8 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white flex items-center justify-center shrink-0 text-xs font-bold">
               AI
             </div>
-            <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl rounded-tl-none p-3.5 text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-2">
-              <span className="inline-block w-2 h-2 rounded-full bg-indigo-500 animate-ping" />
-              <span>ArthaAI sedang mencatat & menganalisis transaksi Anda...</span>
+            <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl rounded-tl-none p-3.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
+              <span>Sedang memproses dan mencatat transaksi Anda...</span>
             </div>
           </div>
         )}

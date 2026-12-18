@@ -37,6 +37,9 @@ import { Header, NavTab } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { CommandPalette } from './components/CommandPalette';
 import { Dashboard } from './components/Dashboard';
+import { AccountsPortfolio } from './components/AccountsPortfolio';
+import { CashForecastCalendar } from './components/CashForecastCalendar';
+import { AiFinancialAdvisor } from './components/AiFinancialAdvisor';
 import { DebtReceivable } from './components/DebtReceivable';
 import { AiChatInput } from './components/AiChatInput';
 import { ReceiptScanner } from './components/ReceiptScanner';
@@ -774,7 +777,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#0B0F19] bg-mesh-light dark:bg-mesh-dark text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-300">
+    <div className="min-h-screen flex bg-[#F6F8FA] dark:bg-[#090D16] bg-mesh-light dark:bg-mesh-dark text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-200">
       {/* Executive Desktop & Mobile Drawer Sidebar */}
       <Sidebar
         activeTab={activeTab}
@@ -790,6 +793,7 @@ export default function App() {
         totalNetWorth={totalNetWorth}
         currentSisaKas={cashSummary.currentSisaKas}
         activeDebtsCount={activeDebtsCount}
+        accountsCount={effectiveAccounts.length}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         isAppLockEnabled={Boolean(appLockConfig?.enabled)}
@@ -844,6 +848,70 @@ export default function App() {
               }}
               onDeleteAccount={handleDeleteAccount}
               onResetAccountBalance={handleResetAccountBalance}
+            />
+          )}
+
+          {activeTab === 'accounts' && (
+            <AccountsPortfolio
+              accounts={effectiveAccounts}
+              transactions={transactions}
+              totalNetWorth={totalNetWorth}
+              onAddAccount={() => {
+                setEditingAccount(null);
+                setIsAccountModalOpen(true);
+              }}
+              onEditAccount={(acc) => {
+                setEditingAccount(acc);
+                setIsAccountModalOpen(true);
+              }}
+              onResetAccountBalance={handleResetAccountBalance}
+              onViewTransaction={(tx) => setSelectedTransactionDetail(tx)}
+              onNavigateTransactions={() => setActiveTab('transactions')}
+              onAddTransaction={() => {
+                setEditingTransaction(null);
+                setNewTxDefaultType('expense');
+                setIsNewTxModalOpen(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'forecast' && (
+            <div className="space-y-5 pb-8">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+                  Kalender Kas & Proyeksi Harian
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Pantau arus kas harian, jadwal pemasukan/pengeluaran, dan estimasi sisa kas berjalan
+                </p>
+              </div>
+              <CashForecastCalendar
+                accounts={effectiveAccounts}
+                transactions={transactions}
+                debts={debts}
+                budgets={budgets}
+                isPrivacyMode={isPrivacyMode}
+                onOpenNewTransaction={(date) => {
+                  setEditingTransaction(null);
+                  setNewTxDefaultDate(date);
+                  setNewTxDefaultType('expense');
+                  setIsNewTxModalOpen(true);
+                }}
+                onSelectTransaction={(tx) => setSelectedTransactionDetail(tx)}
+                onNavigateToDebts={() => setActiveTab('debts')}
+              />
+            </div>
+          )}
+
+          {activeTab === 'advisor' && (
+            <AiFinancialAdvisor
+              accounts={effectiveAccounts}
+              transactions={transactions}
+              budgets={budgets}
+              goals={goals}
+              debts={debts}
+              totalNetWorth={totalNetWorth}
+              currentSisaKas={cashSummary.currentSisaKas}
             />
           )}
 
@@ -919,6 +987,22 @@ export default function App() {
               goals={goals}
               transactions={transactions}
               accounts={effectiveAccounts}
+              viewMode="budgets"
+              onUpdateBudgets={handleUpdateBudgets}
+              onUpdateGoals={handleUpdateGoals}
+              onDeleteBudget={handleDeleteBudget}
+              onDeleteGoal={handleDeleteGoal}
+              onAddTransaction={handleAddTransaction}
+            />
+          )}
+
+          {activeTab === 'goals' && (
+            <BudgetsAndGoals
+              budgets={budgets}
+              goals={goals}
+              transactions={transactions}
+              accounts={effectiveAccounts}
+              viewMode="goals"
               onUpdateBudgets={handleUpdateBudgets}
               onUpdateGoals={handleUpdateGoals}
               onDeleteBudget={handleDeleteBudget}

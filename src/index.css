@@ -6,14 +6,14 @@
   :root {
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --bg-page: #F8FAFC;
+    --bg-page: #F6F8FA;
     --text-primary: #0F172A;
-    --primary-color: #6366F1;
+    --primary-color: #4F46E5;
   }
 
-  /* Default Midnight Indigo */
+  /* Default Midnight Slate */
   html.dark, html.dark[data-palette="indigo"] {
-    --bg-page: #0B0F19;
+    --bg-page: #090D16;
     --text-primary: #F8FAFC;
     --primary-color: #6366F1;
     color-scheme: dark;
@@ -85,7 +85,7 @@
     background-color: var(--bg-page);
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1), color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   /* Refined Tabular Figures for All Numbers & Currencies */
@@ -131,24 +131,27 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 /* Hide scrollbar for clean horizontal tab strips */
-.scrollbar-none::-webkit-scrollbar {
+.scrollbar-none::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
   display: none;
 }
-.scrollbar-none {
+.scrollbar-none,
+.no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
 
-/* Clean flat single-elevation surface */
+/* Clean flat single-elevation institutional banking surface */
 .fintech-card {
   background: #FFFFFF;
   border: 1px solid #E2E8F0;
+  border-radius: 0.875rem;
   box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 html.dark .fintech-card {
-  background: #111827;
+  background: #101624;
   border: 1px solid rgba(30, 41, 59, 0.9);
   box-shadow: none;
 }

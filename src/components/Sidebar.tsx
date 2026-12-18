@@ -1,10 +1,14 @@
 import React from 'react';
 import {
   LayoutDashboard,
+  Landmark,
+  CalendarRange,
   ReceiptText,
-  HandCoins,
+  PieChart,
   Target,
+  HandCoins,
   Calculator,
+  Sparkles,
   BotMessageSquare,
   Camera,
   Plus,
@@ -36,6 +40,7 @@ interface SidebarProps {
   totalNetWorth: number;
   currentSisaKas: number;
   activeDebtsCount: number;
+  accountsCount?: number;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
   isAppLockEnabled?: boolean;
@@ -54,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   totalNetWorth,
   currentSisaKas,
   activeDebtsCount,
+  accountsCount = 0,
   isOpenMobile = false,
   onCloseMobile,
   isAppLockEnabled = false,
@@ -68,24 +74,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navSections = [
     {
-      group: 'Menu Utama',
+      group: 'Ikhtisar',
       items: [
         { id: 'dashboard' as NavTab, label: 'Ringkasan', icon: LayoutDashboard, count: null },
-        { id: 'transactions' as NavTab, label: 'Transaksi', icon: ReceiptText, count: null },
+        {
+          id: 'accounts' as NavTab,
+          label: 'Rekening & Dompet',
+          icon: Landmark,
+          count: accountsCount > 0 ? accountsCount : null,
+        },
+        { id: 'forecast' as NavTab, label: 'Kalender Kas', icon: CalendarRange, count: null },
+      ],
+    },
+    {
+      group: 'Keuangan',
+      items: [
+        { id: 'transactions' as NavTab, label: 'Mutasi & Transaksi', icon: ReceiptText, count: null },
+        { id: 'budgets' as NavTab, label: 'Anggaran', icon: PieChart, count: null },
+        { id: 'goals' as NavTab, label: 'Target Tabungan', icon: Target, count: null },
         {
           id: 'debts' as NavTab,
           label: 'Hutang & Piutang',
           icon: HandCoins,
           count: activeDebtsCount > 0 ? activeDebtsCount : null,
         },
-        { id: 'budgets' as NavTab, label: 'Anggaran & Target', icon: Target, count: null },
         { id: 'salary' as NavTab, label: 'Kalkulator Gaji', icon: Calculator, count: null },
       ],
     },
     {
-      group: 'Alat Bantu',
+      group: 'AI & Otomasi',
       items: [
-        { id: 'aichat' as NavTab, label: 'Asisten AI', icon: BotMessageSquare, count: null },
+        { id: 'advisor' as NavTab, label: 'Konsultan AI', icon: Sparkles, count: null },
+        { id: 'aichat' as NavTab, label: 'Catat via AI', icon: BotMessageSquare, count: null },
         { id: 'receipt' as NavTab, label: 'Scan Struk', icon: Camera, count: null },
       ],
     },
@@ -99,19 +119,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 border-r border-slate-200/80 dark:border-slate-800/80 select-none">
+    <div className="flex flex-col h-full bg-white dark:bg-[#090D16] text-slate-900 dark:text-slate-100 border-r border-slate-200/80 dark:border-slate-800/80 select-none">
       {/* Brand Wordmark */}
       <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 shrink-0">
         <button
           onClick={() => handleItemClick('dashboard')}
           className="flex items-center gap-2.5 cursor-pointer text-left"
         >
-          <span className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold text-xs tracking-tight shrink-0">
+          <span className="w-7 h-7 rounded-lg bg-slate-900 dark:bg-indigo-600 flex items-center justify-center text-white font-bold text-xs tracking-tight shrink-0">
             AS
           </span>
-          <span className="font-bold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-            ArthaSmart
-          </span>
+          <div className="min-w-0">
+            <div className="font-bold text-sm tracking-tight text-slate-900 dark:text-white leading-none whitespace-nowrap">
+              ArthaSmart
+            </div>
+            <div className="text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5 leading-none">
+              Wealth & Cashflow
+            </div>
+          </div>
         </button>
 
         {isOpenMobile && onCloseMobile && (
@@ -156,7 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               if (isOpenMobile && onCloseMobile) onCloseMobile();
               onOpenNewTransaction();
             }}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
             <span>Catat Transaksi</span>
@@ -176,10 +201,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5 scrollbar-none">
+      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4 scrollbar-none">
         {navSections.map((section) => (
           <div key={section.group} className="space-y-0.5">
-            <div className="px-2.5 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+            <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               {section.group}
             </div>
             {section.items.map((item) => {
@@ -191,8 +216,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => handleItemClick(item.id)}
                   className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-indigo-50/90 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60 font-medium'
+                      ? 'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50 font-medium'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">

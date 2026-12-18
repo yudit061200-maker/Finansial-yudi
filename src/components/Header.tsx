@@ -11,7 +11,18 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 
-export type NavTab = 'dashboard' | 'transactions' | 'debts' | 'budgets' | 'salary' | 'aichat' | 'receipt';
+export type NavTab =
+  | 'dashboard'
+  | 'accounts'
+  | 'forecast'
+  | 'transactions'
+  | 'budgets'
+  | 'goals'
+  | 'debts'
+  | 'salary'
+  | 'advisor'
+  | 'aichat'
+  | 'receipt';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -42,22 +53,28 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const { theme, toggleTheme } = useTheme();
 
-  const tabTitles: Record<NavTab, string> = {
-    dashboard: 'Ringkasan',
-    transactions: 'Transaksi',
-    debts: 'Hutang & Piutang',
-    budgets: 'Anggaran & Target',
-    salary: 'Kalkulator Gaji',
-    aichat: 'Asisten AI',
-    receipt: 'Scan Struk',
+  const tabMeta: Record<NavTab, { section: string; title: string }> = {
+    dashboard: { section: 'Ikhtisar', title: 'Ringkasan Keuangan' },
+    accounts: { section: 'Ikhtisar', title: 'Rekening & Dompet' },
+    forecast: { section: 'Ikhtisar', title: 'Kalender Kas' },
+    transactions: { section: 'Keuangan', title: 'Mutasi & Transaksi' },
+    budgets: { section: 'Keuangan', title: 'Anggaran Bulanan' },
+    goals: { section: 'Keuangan', title: 'Target Tabungan' },
+    debts: { section: 'Keuangan', title: 'Hutang & Piutang' },
+    salary: { section: 'Keuangan', title: 'Kalkulator Gaji' },
+    advisor: { section: 'AI & Otomasi', title: 'Konsultan Keuangan AI' },
+    aichat: { section: 'AI & Otomasi', title: 'Catat via AI' },
+    receipt: { section: 'AI & Otomasi', title: 'Scan Struk' },
   };
 
+  const currentMeta = tabMeta[activeTab] || tabMeta.dashboard;
+
   return (
-    <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 text-slate-900 dark:text-slate-100 select-none">
+    <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#090D16]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 text-slate-900 dark:text-slate-100 select-none">
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-14 gap-4">
-          {/* Left: Mobile drawer trigger + Page Title */}
-          <div className="flex items-center gap-3 min-w-0">
+          {/* Left: Mobile drawer trigger + Breadcrumb Page Title */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={onOpenMobileSidebar}
               className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
@@ -66,9 +83,15 @@ export const Header: React.FC<HeaderProps> = ({
               <Menu className="w-5 h-5" />
             </button>
 
-            <h1 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 dark:text-white truncate">
-              {tabTitles[activeTab] || 'Ringkasan'}
-            </h1>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="hidden sm:inline text-xs font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                {currentMeta.section}
+              </span>
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
+              <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white truncate">
+                {currentMeta.title}
+              </h1>
+            </div>
           </div>
 
           {/* Center: Compact Search Trigger */}

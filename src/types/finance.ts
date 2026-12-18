@@ -7,13 +7,24 @@ export type BankProvider =
   | 'mandiri'
   | 'bri'
   | 'bni'
+  | 'bsi'
   | 'cimb'
+  | 'btn'
+  | 'permata'
+  | 'danamon'
+  | 'ocbc'
+  | 'jago'
+  | 'seabank'
   | 'jenius'
+  | 'blu'
   | 'gopay'
   | 'ovo'
   | 'dana'
   | 'shopeepay'
+  | 'linkaja'
   | 'bibit'
+  | 'ajaib'
+  | 'stockbit'
   | 'cash'
   | 'other';
 
@@ -232,4 +243,35 @@ export interface FinancialHealthScore {
   emergencyFundMonths: number;
   budgetAdherence: number;
   insights: string[];
+}
+
+export interface AiRecommendationItem {
+  id: string;
+  title: string;
+  category: 'Penghematan' | 'Dana Darurat' | 'Hutang & Cicilan' | 'Investasi' | 'Anggaran' | 'Arus Kas';
+  priority: 'tinggi' | 'sedang' | 'rendah';
+  impactEstimate: string;
+  diagnosis: string;
+  actionSteps: string[];
+}
+
+export interface AiFinancialReport {
+  generatedAt: string;
+  executiveSummary: string;
+  allocationPlan: {
+    needsPercent: number;
+    wantsPercent: number;
+    savingsInvestPercent: number;
+    rationale: string;
+  };
+  recommendations: AiRecommendationItem[];
+  warnings: string[];
+}
+
+export interface AdvisorChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  followUpSuggestions?: string[];
 }

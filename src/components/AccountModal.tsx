@@ -16,6 +16,7 @@ import {
 import { Account, AccountType, BankProvider } from '../types/finance';
 import { formatRupiah } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { BANK_CATALOG, BankLogo } from './BankLogo';
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -28,45 +29,23 @@ interface AccountModalProps {
   accountsCount: number;
 }
 
-const PROVIDER_PRESETS: Array<{
-  provider: BankProvider;
-  name: string;
-  type: AccountType;
-  color: string;
-  icon: string;
-}> = [
-  { provider: 'bca', name: 'BCA (Bank Central Asia)', type: 'bank', color: '#00529B', icon: 'Building2' },
-  { provider: 'mandiri', name: 'Bank Mandiri', type: 'bank', color: '#003366', icon: 'Building2' },
-  { provider: 'bri', name: 'Bank BRI', type: 'bank', color: '#0066AE', icon: 'Building2' },
-  { provider: 'bni', name: 'Bank BNI', type: 'bank', color: '#005E6A', icon: 'Building2' },
-  { provider: 'cimb', name: 'CIMB Niaga', type: 'bank', color: '#ED1B24', icon: 'Building2' },
-  { provider: 'jenius', name: 'Jenius (BTPN)', type: 'bank', color: '#00A4E4', icon: 'Smartphone' },
-  { provider: 'gopay', name: 'GoPay', type: 'ewallet', color: '#00AA13', icon: 'Smartphone' },
-  { provider: 'ovo', name: 'OVO', type: 'ewallet', color: '#4C2A86', icon: 'Smartphone' },
-  { provider: 'dana', name: 'DANA', type: 'ewallet', color: '#118EEA', icon: 'Smartphone' },
-  { provider: 'shopeepay', name: 'ShopeePay', type: 'ewallet', color: '#EE4D2D', icon: 'Smartphone' },
-  { provider: 'bibit', name: 'Bibit Reksadana / Saham', type: 'investment', color: '#10B981', icon: 'TrendingUp' },
-  { provider: 'cash', name: 'Uang Tunai / Cash', type: 'cash', color: '#F59E0B', icon: 'Banknote' },
-  { provider: 'other', name: 'Lainnya / Bank Lain', type: 'bank', color: '#6366F1', icon: 'Building2' },
-];
-
 const COLOR_PRESETS = [
-  '#4F46E5', // Indigo
   '#00529B', // BCA Blue
-  '#003366', // Mandiri Dark Blue
-  '#0066AE', // BRI Blue
+  '#003D79', // Mandiri Dark Blue
   '#005E6A', // BNI Teal
-  '#00AA13', // GoPay Green
-  '#4C2A86', // OVO Purple
+  '#00A39D', // BSI Emerald
+  '#790008', // CIMB Crimson
+  '#F59E0B', // Jago Amber
+  '#FF5722', // SeaBank Orange
+  '#00A4E4', // Jenius Sky
+  '#00AED6', // GoPay Cyan
+  '#4C3494', // OVO Purple
   '#118EEA', // DANA Blue
-  '#EE4D2D', // Shopee Orange
-  '#10B981', // Emerald
-  '#059669', // Dark Emerald
-  '#F59E0B', // Amber
-  '#EC4899', // Pink
-  '#8B5CF6', // Violet
-  '#0EA5E9', // Sky Blue
-  '#475569', // Slate
+  '#EE4D2D', // ShopeePay Orange
+  '#00AB6B', // Bibit Green
+  '#0F766E', // Cash Teal
+  '#4F46E5', // Indigo
+  '#334155', // Slate
 ];
 
 const ICONS = [
@@ -94,7 +73,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [accountNumber, setAccountNumber] = useState('');
   const [accountHolder, setAccountHolder] = useState('');
   const [balance, setBalance] = useState('0');
-  const [color, setColor] = useState('#4F46E5');
+  const [color, setColor] = useState('#00529B');
   const [icon, setIcon] = useState('Building2');
 
   // Deletion options
@@ -116,7 +95,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setShowDeleteConfirm(false);
       setDeleteTransactionsAlso(false);
     } else {
-      // Default new account
       setName('');
       setType('bank');
       setProvider('bca');
@@ -134,13 +112,16 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   const handleProviderChange = (newProvider: BankProvider) => {
     setProvider(newProvider);
-    const preset = PROVIDER_PRESETS.find((p) => p.provider === newProvider);
+    const preset = BANK_CATALOG.find((p) => p.provider === newProvider);
     if (preset) {
-      if (!name || PROVIDER_PRESETS.some((p) => p.name === name || name.includes('BCA') || name.includes('Mandiri'))) {
-        setName(preset.name.split(' (')[0]);
+      if (
+        !name ||
+        BANK_CATALOG.some((p) => p.shortName === name || p.label.split(' (')[0] === name)
+      ) {
+        setName(preset.label.split(' (')[0]);
       }
-      setType(preset.type);
-      setColor(preset.color);
+      setType(preset.defaultType);
+      setColor(preset.bgColor);
       setIcon(preset.icon);
     }
   };
@@ -159,7 +140,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
     if (!name.trim()) return;
 
-    // Mask account number for safe display
     let maskedNumber = accountNumber.trim();
     if (maskedNumber.length > 4) {
       const visibleStart = maskedNumber.slice(0, 4);
@@ -225,27 +205,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-900/70 backdrop-blur-xs p-3 sm:p-4 md:p-6 flex min-h-full items-center justify-center">
       <div className="fixed inset-0 -z-10" onClick={onClose} aria-hidden="true" />
-      <div className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-4xl w-full my-auto shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[88vh] overflow-hidden">
+      <div className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-4xl w-full my-auto shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[88vh] overflow-hidden">
         {/* Pinned Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-slate-50/70 dark:bg-slate-900/60">
           <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-2xl flex items-center justify-center text-white text-xs font-bold shadow-xs shrink-0"
-              style={{ backgroundColor: color }}
-            >
-              {name ? name.slice(0, 2).toUpperCase() : 'AK'}
-            </div>
+            <BankLogo provider={provider} name={name} size="md" />
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  {editAccount ? 'Kelola & Edit Akun Rekening' : 'Tambah Akun Rekening Baru'}
-                </h3>
-                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                  Mode Landscape
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                {editAccount ? 'Ubah saldo, reset ke Rp 0, atau perbarui data akun rekening' : 'Tambahkan rekening bank, e-wallet, atau dompet tunai'}
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {editAccount ? 'Kelola & Edit Akun Rekening' : 'Tambah Akun Rekening Baru'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {editAccount
+                  ? 'Perbarui logo bank, saldo, atau informasi akun rekening Anda'
+                  : 'Pilih bank, e-wallet, platform investasi, atau dompet tunai'}
               </p>
             </div>
           </div>
@@ -263,22 +235,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Left Column: Core Account Details & Balance */}
               <div className="space-y-4">
-                {/* Provider / Template Quick Selector */}
+                {/* Visual Bank / Provider Logo Picker */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Pilihan Bank / Dompet / Platform
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+                    Pilih Bank / E-Wallet / Platform
                   </label>
-                  <select
-                    value={provider}
-                    onChange={(e) => handleProviderChange(e.target.value as BankProvider)}
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 cursor-pointer"
-                  >
-                    {PROVIDER_PRESETS.map((p) => (
-                      <option key={p.provider} value={p.provider}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto p-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 modal-scroll">
+                    {BANK_CATALOG.map((item) => {
+                      const isSelected = provider === item.provider;
+                      return (
+                        <button
+                          key={item.provider}
+                          type="button"
+                          onClick={() => handleProviderChange(item.provider)}
+                          className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-white dark:bg-slate-900 border-indigo-500 ring-1 ring-indigo-500'
+                              : 'border-transparent hover:bg-white dark:hover:bg-slate-800'
+                          }`}
+                          title={item.label}
+                        >
+                          <BankLogo provider={item.provider} size="sm" />
+                          <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-300 truncate w-full text-center">
+                            {item.shortName}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Account Name */}

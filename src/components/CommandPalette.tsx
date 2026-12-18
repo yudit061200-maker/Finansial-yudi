@@ -19,11 +19,15 @@ import {
   X,
   Sparkles,
   Palette,
+  Landmark,
+  CalendarRange,
+  PieChart,
 } from 'lucide-react';
 import { Account, Transaction, DebtRecord, FinancialGoal, Budget } from '../types/finance';
 import { NavTab } from './Header';
 import { formatRupiah, formatDateIndo } from '../utils/formatters';
-import { useTheme, ThemePalette } from '../context/ThemeContext';
+import { useTheme } from '../context/ThemeContext';
+import { BankLogo } from './BankLogo';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -118,13 +122,35 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'nav-dashboard',
-        title: 'Buka Dashboard Keuangan',
-        subtitle: 'Ringkasan saldo, arus kas, dan radar keuangan',
+        title: 'Buka Ringkasan Keuangan',
+        subtitle: 'KPI saldo, arus kas, dan alokasi pengeluaran',
         icon: LayoutDashboard,
         category: 'Navigasi',
         run: () => {
           onClose();
           onNavigate('dashboard');
+        },
+      },
+      {
+        id: 'nav-accounts',
+        title: 'Buka Rekening & Dompet',
+        subtitle: 'Portofolio rekening bank, e-wallet, dan investasi',
+        icon: Landmark,
+        category: 'Navigasi',
+        run: () => {
+          onClose();
+          onNavigate('accounts');
+        },
+      },
+      {
+        id: 'nav-forecast',
+        title: 'Buka Kalender Kas & Proyeksi',
+        subtitle: 'Pantau sisa kas harian dan estimasi pengeluaran',
+        icon: CalendarRange,
+        category: 'Navigasi',
+        run: () => {
+          onClose();
+          onNavigate('forecast');
         },
       },
       {
@@ -139,6 +165,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: 'nav-budgets',
+        title: 'Buka Anggaran Bulanan',
+        subtitle: 'Batas pengeluaran per kategori',
+        icon: PieChart,
+        category: 'Navigasi',
+        run: () => {
+          onClose();
+          onNavigate('budgets');
+        },
+      },
+      {
+        id: 'nav-goals',
+        title: 'Buka Target Tabungan',
+        subtitle: 'Pantau progres dana darurat & impian finansial',
+        icon: Target,
+        category: 'Navigasi',
+        run: () => {
+          onClose();
+          onNavigate('goals');
+        },
+      },
+      {
         id: 'nav-debts',
         title: 'Buka Buku Hutang & Piutang',
         subtitle: 'Pantau pinjaman, cicilan, dan piutang rekan',
@@ -147,17 +195,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: () => {
           onClose();
           onNavigate('debts');
-        },
-      },
-      {
-        id: 'nav-budgets',
-        title: 'Buka Anggaran & Target Impian',
-        subtitle: 'Budget bulanan dan target tabungan',
-        icon: Target,
-        category: 'Navigasi',
-        run: () => {
-          onClose();
-          onNavigate('budgets');
         },
       },
       {
@@ -172,9 +209,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: 'nav-advisor',
+        title: 'Buka Konsultan & Rekomendasi AI',
+        subtitle: 'Konsultasi keuangan interaktif & audit strategi AI',
+        icon: Sparkles,
+        category: 'AI & Otomasi',
+        run: () => {
+          onClose();
+          onNavigate('advisor');
+        },
+      },
+      {
         id: 'nav-aichat',
-        title: 'Tanya Asisten AI ArthaSmart',
-        subtitle: 'Konsultasi finansial pintar 24/7',
+        title: 'Buka Catat via AI',
+        subtitle: 'Catat transaksi cepat dengan bahasa natural',
         icon: BotMessageSquare,
         category: 'AI & Otomasi',
         run: () => {
@@ -391,14 +439,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     key={acc.id}
                     onClick={() => {
                       onClose();
-                      onNavigate('dashboard');
+                      onNavigate('accounts');
                     }}
                     className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/80 cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-xs">
-                        {acc.name.substring(0, 2).toUpperCase()}
-                      </div>
+                      <BankLogo provider={acc.provider} name={acc.name} size="sm" />
                       <div>
                         <div className="text-xs font-bold text-slate-900 dark:text-white">{acc.name}</div>
                         <div className="text-[10px] text-slate-400 capitalize">

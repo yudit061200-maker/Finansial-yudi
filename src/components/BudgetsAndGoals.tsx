@@ -24,6 +24,7 @@ interface BudgetsAndGoalsProps {
   goals: FinancialGoal[];
   transactions: Transaction[];
   accounts: Account[];
+  viewMode?: 'budgets' | 'goals' | 'both';
   onUpdateBudgets: (budgets: Budget[]) => void;
   onUpdateGoals: (goals: FinancialGoal[]) => void;
   onDeleteBudget?: (budgetId: string) => void;
@@ -49,6 +50,7 @@ export const BudgetsAndGoals: React.FC<BudgetsAndGoalsProps> = ({
   goals,
   transactions,
   accounts,
+  viewMode = 'both',
   onUpdateBudgets,
   onUpdateGoals,
   onDeleteBudget,
@@ -346,62 +348,74 @@ export const BudgetsAndGoals: React.FC<BudgetsAndGoalsProps> = ({
     setContributeAmount('');
   };
 
+  const showBudgetsSection = viewMode === 'both' || viewMode === 'budgets';
+  const showGoalsSection = viewMode === 'both' || viewMode === 'goals';
+
   return (
-    <div className="space-y-8 pb-12 select-none">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm transition-colors">
+    <div className="space-y-6 pb-12 select-none">
+      {/* Clean Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Anggaran Bulanan & Target Finansial
-            </h1>
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/80">
-              <Sparkles className="w-3.5 h-3.5" />
-              Kontrol Finansial
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-            Pantau batas pengeluaran per kategori agar tidak overbudget dan kelola target impian Anda secara fleksibel.
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+            {viewMode === 'budgets'
+              ? 'Anggaran Bulanan'
+              : viewMode === 'goals'
+              ? 'Target Tabungan & Impian'
+              : 'Anggaran Bulanan & Target Finansial'}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            {viewMode === 'budgets'
+              ? `${budgets.length} kategori dipantau · Kontrol batas pengeluaran bulanan agar arus kas tetap terjaga`
+              : viewMode === 'goals'
+              ? `${goals.length} target aktif · Pantau progres dana darurat dan rencana keuangan jangka panjang`
+              : 'Pantau batas pengeluaran per kategori agar tidak overbudget dan kelola target impian Anda.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-          <button
-            onClick={handleOpenAddBudget}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95"
-          >
-            <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>+ Set Anggaran</span>
-          </button>
-          <button
-            onClick={handleOpenAddGoal}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-md shadow-indigo-100 dark:shadow-none transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <PiggyBank className="w-4 h-4" />
-            <span>+ Buat Target Tabungan</span>
-          </button>
+          {showBudgetsSection && (
+            <button
+              onClick={handleOpenAddBudget}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Set Anggaran</span>
+            </button>
+          )}
+          {showGoalsSection && (
+            <button
+              onClick={handleOpenAddGoal}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <PiggyBank className="w-3.5 h-3.5" />
+              <span>Buat Target Tabungan</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Section 1: Category Budgets Grid */}
+      {showBudgetsSection && (
       <div className="space-y-4">
-        <div className="flex items-center justify-between px-1">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Anggaran Kategori Bulan Ini</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-              Batas pengeluaran per kategori bulan berjalan (dapat diedit sewaktu-waktu)
-            </p>
+        {viewMode === 'both' && (
+          <div className="flex items-center justify-between px-1">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Anggaran Kategori Bulan Ini</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                Batas pengeluaran per kategori bulan berjalan (dapat diedit sewaktu-waktu)
+              </p>
+            </div>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {budgets.length} Kategori Dipantau
+            </span>
           </div>
-          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full border border-slate-200/60 dark:border-slate-700">
-            {budgets.length} Kategori Dipantau
-          </span>
-        </div>
+        )}
 
         {budgets.length === 0 ? (
-          <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-slate-400">
-            <Coins className="w-10 h-10 mx-auto mb-2 opacity-50 text-indigo-500" />
-            <p className="text-sm font-bold text-slate-700 dark:text-slate-300">Belum ada anggaran kategori</p>
-            <p className="text-xs text-slate-400 mt-1">Klik "+ Set Anggaran" untuk membuat batas pengeluaran bulanan.</p>
+          <div className="p-10 text-center fintech-card text-slate-400">
+            <Coins className="w-9 h-9 mx-auto mb-2 opacity-50 text-indigo-500" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">Belum ada anggaran kategori</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Klik "Set Anggaran" untuk membuat batas pengeluaran bulanan.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -503,26 +517,30 @@ export const BudgetsAndGoals: React.FC<BudgetsAndGoalsProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Section 2: Financial Goals (Target Finansial) */}
-      <div className="space-y-4 pt-6 border-t border-slate-200 dark:border-slate-800">
-        <div className="flex items-center justify-between px-1">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Target Finansial & Tabungan Impian</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-              Kelola dan sesuaikan target tabungan masa depan Anda
-            </p>
+      {showGoalsSection && (
+      <div className={viewMode === 'both' ? 'space-y-4 pt-6 border-t border-slate-200 dark:border-slate-800' : 'space-y-4'}>
+        {viewMode === 'both' && (
+          <div className="flex items-center justify-between px-1">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Target Finansial & Tabungan Impian</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                Kelola dan sesuaikan target tabungan masa depan Anda
+              </p>
+            </div>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {goals.length} Target Aktif
+            </span>
           </div>
-          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full border border-slate-200/60 dark:border-slate-700">
-            {goals.length} Target Aktif
-          </span>
-        </div>
+        )}
 
         {goals.length === 0 ? (
-          <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-slate-400">
-            <PiggyBank className="w-10 h-10 mx-auto mb-2 opacity-50 text-indigo-500" />
-            <p className="text-sm font-bold text-slate-700 dark:text-slate-300">Belum ada target tabungan</p>
-            <p className="text-xs text-slate-400 mt-1">Klik "+ Buat Target Tabungan" untuk mulai merencanakan impian.</p>
+          <div className="p-10 text-center fintech-card text-slate-400">
+            <PiggyBank className="w-9 h-9 mx-auto mb-2 opacity-50 text-indigo-500" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">Belum ada target tabungan</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Klik "Buat Target Tabungan" untuk mulai merencanakan impian.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -627,6 +645,7 @@ export const BudgetsAndGoals: React.FC<BudgetsAndGoalsProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Modal 1: Add/Edit Budget */}
       {showBudgetModal && (

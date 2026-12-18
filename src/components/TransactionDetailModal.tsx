@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Transaction, Account } from '../types/finance';
 import { formatRupiah, formatDateFull } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { BankLogo } from './BankLogo';
 import {
   X,
   ArrowUpRight,
@@ -65,9 +66,6 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
               >
                 {transaction.type === 'expense' ? 'PENGELUARAN' : transaction.type === 'income' ? 'PEMASUKAN' : 'TRANSFER'}
               </span>
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-                Mode Landscape
-              </span>
               <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">ID: {transaction.id}</span>
             </div>
             <button
@@ -114,13 +112,19 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
 
                   <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-2xl space-y-1">
                     <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold">Akun / Dompet</div>
-                    <div className="font-bold text-slate-900 dark:text-white truncate">{acc?.name || 'Rekening'}</div>
+                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2 truncate">
+                      <BankLogo provider={acc?.provider} name={acc?.name} size="xs" />
+                      <span className="truncate">{acc?.name || 'Rekening'}</span>
+                    </div>
                   </div>
 
                   {destAcc && (
                     <div className="col-span-2 p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-2xl space-y-1">
                       <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold">Akun Tujuan</div>
-                      <div className="font-bold text-indigo-600 dark:text-indigo-400 truncate">{destAcc.name}</div>
+                      <div className="font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-2 truncate">
+                        <BankLogo provider={destAcc.provider} name={destAcc.name} size="xs" />
+                        <span className="truncate">{destAcc.name}</span>
+                      </div>
                     </div>
                   )}
 

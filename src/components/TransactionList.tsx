@@ -14,6 +14,7 @@ import {
   isTransactionEffectiveOnOrBefore,
 } from '../utils/cashflow';
 import { ConfirmModal } from './ConfirmModal';
+import { BankLogo } from './BankLogo';
 import {
   Search,
   ArrowUpRight,
@@ -743,7 +744,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                               Lunas
                             </span>
                           ) : late.isOverdue ? (
-                            <span className="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 animate-pulse">
+                            <span className="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
                               <AlertCircle className="w-3 h-3" />
                               Terlambat {late.daysOverdue} Hari
                             </span>
@@ -909,7 +910,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                           <span className="text-slate-300 dark:text-slate-700">·</span>
                           <span className="text-slate-700 dark:text-slate-300 font-medium">{tx.category}</span>
                           <span className="text-slate-300 dark:text-slate-700">·</span>
-                          <span>{acc?.name || 'Rekening'}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <BankLogo provider={acc?.provider} name={acc?.name} size="xs" />
+                            <span>{acc?.name || 'Rekening'}</span>
+                          </span>
                           {tx.paymentMethod && (
                             <>
                               <span className="text-slate-300 dark:text-slate-700">·</span>
